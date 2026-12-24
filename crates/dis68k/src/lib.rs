@@ -16,3 +16,8 @@ pub use symbols::{
     collect_branch_targets, AutoLabelResolver, CompositeResolver, HunkSymbolResolver, LvoResolver,
     SymbolResolver,
 };
+
+/// Compiles the examples in the README so they cannot go stale.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct ReadmeDoctests;

@@ -1,6 +1,6 @@
 # dis68k: audit and task list
 
-Audited 2026-12-23 at commit `dd4cfec`. This is the working plan. It replaces the missing `.claude/plans/tender-finding-narwhal.md` that `CLAUDE.md` still points to.
+Audited 2026-12-23 at commit `dd4cfec`. M1 and most of M0 were finished the same day; the task descriptions below keep the original findings.
 
 **Finish line (proposed v1.0):** the listing is correct for real 68000-68030 programs, code and data are separated, OS calls carry the right names, and the output reassembles to the same bytes. FPU, MMU and 68040/060 support, object files and overlays come after 1.0.
 
@@ -8,17 +8,15 @@ Audited 2026-12-23 at commit `dd4cfec`. This is the working plan. It replaces th
 
 | Area | State | Evidence |
 |---|---|---|
-| 68000 decoding of legal opcodes | Good, one bug | Of 65,536 opcodes, no legal one is missing and 8 are misdecoded |
-| Rejecting illegal opcodes | Weak | 4,249 illegal opcodes are shown as instructions |
-| 68010/68020+ | Partial, buggy | See M3 |
-| Hunk parsing | Basics work | Chip/fast swapped; some valid files rejected or misread |
-| OS call names | **Unreliable** | 123 of 282 table entries are wrong; every A6 call is assumed to be exec |
-| Labels and relocations | Partial | 606 labels referenced but never defined in the 83 KB fixture |
+| 68000 decoding | Good | All 65,536 opcodes agree with a separate legality table |
+| 68010/68020+ | Partial | What is decoded agrees with the table; missing instructions are in M3 |
+| 68040/68060 | Not supported | Accepted by `--cpu`, but decoded as a 68020 |
+| Hunk parsing | Good for executables | Object files and overlays are after 1.0 |
+| OS call names | Correct but limited | Exec only, and only where A6 was visibly loaded: 101 of 157 calls in the 83 KB fixture |
+| Labels and relocations | Partial | About 600 labels in that fixture are referenced but never defined |
 | Code/data separation | None | Strings and zero padding are printed as instructions |
-| Robustness | Good | No panics in 200,000 mutated files and 2,000,000 random decodes |
-| Tests | 106 tests + 1 doctest pass | Some assert wrong values, so green does not mean correct |
 
-How it was checked: a separately written table of legal 68000 opcodes, compared with the decoder over all 65,536 first words; hand-built hunk files; the AmigaOS `.fd` function lists from amitools; and a read-through of the listing for `test_multi_hunk.exe`. No third-party 68k disassembler was available, so the 68020+ findings rest on the published encodings and still need an external cross-check (T0.3).
+How the audit was done: a separately written table of legal 68000 opcodes, compared with the decoder over all 65,536 first words; hand-built hunk files; the AmigaOS `.fd` function lists from amitools; and a read-through of the listing for `test_multi_hunk.exe`. No third-party 68k disassembler was available, so the 68020+ findings rest on the published encodings and still need an external cross-check (T0.3).
 
 Sizes: S is under about 50 lines, M is one module, L spans several modules.
 
@@ -30,10 +28,10 @@ Do this first. The LVO errors survived because the table and its tests came from
 
 - [x] **T0.1 Opcode legality sweep (M).** Add a test that checks all 65,536 first words against an independent legality table (mask, match, allowed EA classes). *Done when:* it runs in `cargo test`, with today's failures listed as known and the list shrinking to zero in M1.
 - [x] **T0.2 Snapshot tests (S).** Nothing in the test suite reads `tests/fixtures/`. Add full-listing snapshots for the fixtures and for small hand-built hunk files.
-- [ ] **T0.3 External cross-check (M).** Compare decoded text and length with an independent tool (vasm, Musashi or Capstone) for each CPU. Needs a tool installed; keep it optional locally and run it in CI.
-- [ ] **T0.4 Replace the fixtures (S).** `test_startup.exe` is malformed: its code size includes the `HUNK_END` word, so the listing ends with a bogus `ori.b #$F2,d0`. `test_multi_hunk.exe` is DMS, a third-party 1989-93 program; confirm it may be redistributed or replace it with a program built from our own source.
+- [ ] **T0.3 External cross-check (M).** Compare decoded text and length with an independent tool (vasm, Musashi or Capstone) for each CPU. Needs a tool installed; keep it optional locally and run it in CI. *Blocked:* no such tool is installed here. Candidate: GNU `objdump`, from Homebrew `m68k-elf-binutils` locally and the Ubuntu package `binutils-m68k-linux-gnu` in CI.
+- [ ] **T0.4 Replace the fixtures (S).** `test_startup.exe` is malformed: its code size includes the `HUNK_END` word, so the listing ends with a bogus `ori.b #$F2,d0`. `test_multi_hunk.exe` is DMS, a third-party 1989-93 program; confirm it may be redistributed or replace it with a program built from our own source. *Status:* `test_startup.exe` is fixed and `test_sample.exe` added, both built in `tests/snapshots.rs`. No test uses `test_multi_hunk.exe`; keeping or removing it is still to be decided.
 - [x] **T0.5 CI (S).** Add clippy with warnings denied (11 library warnings today), `cargo fmt --check`, and a `wasm32-unknown-unknown` build of the library.
-- [ ] **T0.6 Correct the docs (S).** `CLAUDE.md` says 39 tests and "Phase 3 not started"; `README.md` says 102 tests and its library example no longer compiles (`generate_listing` takes three arguments); `IMPLEMENTATION_NOTES.md` lists finished work as missing. Point `CLAUDE.md` here.
+- [x] **T0.6 Correct the docs (S).** `CLAUDE.md` says 39 tests and "Phase 3 not started"; `README.md` says 102 tests and its library example no longer compiles (`generate_listing` takes three arguments); `IMPLEMENTATION_NOTES.md` lists finished work as missing. Point `CLAUDE.md` here.
 
 ## M1: Fix wrong output
 
@@ -46,7 +44,7 @@ These produce incorrect results today. All were reproduced except where marked *
 ### Hunk parser (`hunk/parser.rs`, `hunk/types.rs`)
 - [x] **T1.3 Chip and fast are swapped (S).** Bit 30 is chip and bit 31 is fast. The fixture's chip hunk is reported as `FAST`.
 - [x] **T1.4 `0x3F7` in executables (S).** In a load file this ID means RELOC32SHORT (a V37 quirk). We read it as 32-bit data and reject the file.
-- [x] **T1.5 `0x3FD` in executables (S)** *(by reading)*. `HUNK_RELRELOC32` uses 16-bit fields in load files; we skip it as 32-bit. Sources disagree on whether `0x3FD` or `0x3FE` carries this name, so check `doshunks.h` first.
+- [x] **T1.5 `0x3FD` in executables (S)** *(by reading)*. `HUNK_RELRELOC32` uses 16-bit fields in load files; we skip it as 32-bit. Sources disagree on whether `0x3FD` or `0x3FE` carries this name, so check `doshunks.h` first. *Done following amitools; `doshunks.h` was not available to settle it.*
 - [x] **T1.6 Missing `HUNK_END` (S).** The next CODE/DATA/BSS block must start a new hunk. Today both hunks get index 0.
 - [x] **T1.7 Hunk names are lost (S).** `HUNK_NAME` before its hunk is dropped.
 - [x] **T1.8 Hunk type flags and unknown IDs (S).** A debug hunk with bit 29 set aborts the parse. Treat unknown high IDs as skippable debug data, and decide on a policy for bit 29.
@@ -113,6 +111,7 @@ Mnemonics exist in `instruction.rs` for several of these but nothing decodes the
 - [ ] Overlay executables, which currently stop at the overlay hunk.
 - [ ] `HUNK_DEBUG` line information. Only the last debug block per hunk is kept today.
 - [ ] WASM front end.
+- [ ] Raw binary input with a load address, for code that is not in a hunk file (boot blocks, trackloaded games).
 
 ## Order
 
