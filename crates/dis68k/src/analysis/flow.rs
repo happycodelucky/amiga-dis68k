@@ -52,8 +52,8 @@ struct OffsetTable {
     start: HunkAddress,
     /// The address that the offsets are relative to.
     base: HunkAddress,
-    /// The number of entries, if the program checks the index.
-    limit: Option<u32>,
+    /// The size in bytes, if the program checks the index.
+    limit: Option<u64>,
 }
 
 /// What happens after an instruction.
@@ -461,6 +461,10 @@ impl Tracer<'_> {
             return Found::Nothing;
         };
         let data = &self.file.hunks[position].data;
+        // The caller can ask for any address
+        if at.offset as usize >= data.len() {
+            return Found::Nothing;
+        }
         let relocations = &self.relocations[position];
         // Instructions are at even addresses, and opcodes are not relocated
         if !at.offset.is_multiple_of(2) || relocations.overlap(at.offset, 2) {
@@ -616,7 +620,7 @@ impl Tracer<'_> {
             let Some(word) = moved(start, 2 * entries.len() as i64) else {
                 break false;
             };
-            if limit.is_some_and(|limit| entries.len() as u32 >= limit)
+            if limit.is_some_and(|limit| 2 * entries.len() as u64 >= limit)
                 || end.is_some_and(|end| word >= end)
             {
                 break true;
@@ -686,12 +690,17 @@ impl Tracer<'_> {
         left.is_some()
     }
 
-    /// How many values the index register of an operand can have, if the
-    /// program checks it just before: `cmpi.w #6,d0` then `bcc`.
-    fn index_limit(&self, at: HunkAddress, operand: &Operand) -> Option<u32> {
+    /// How many bytes of a table an indexed operand can reach, if the program
+    /// checks the index just before: `cmpi.w #6,d0` then `bcc`. The start of
+    /// an entry is less than this far from the start of the table.
+    fn index_limit(&self, at: HunkAddress, operand: &Operand) -> Option<u64> {
         let &Operand::Ea(
-            EffectiveAddress::PcIndex { index_reg, .. }
-            | EffectiveAddress::AddressIndex { index_reg, .. },
+            EffectiveAddress::PcIndex {
+                index_reg, scale, ..
+            }
+            | EffectiveAddress::AddressIndex {
+                index_reg, scale, ..
+            },
         ) = operand
         else {
             return None;
@@ -702,6 +711,8 @@ impl Tracer<'_> {
             }
             _ => false,
         };
+        // Bytes for each step of the index, as it is where the walk has got to
+        let mut step = u64::from(scale);
         let mut branch = None;
         for (_, inst) in self.before(at) {
             if let (
@@ -711,21 +722,28 @@ impl Tracer<'_> {
             ) = (inst.mnemonic, branch, &inst.operands[..])
             {
                 if is_index(compared) {
-                    return match condition {
-                        Condition::Cc | Condition::Ge => Some(*limit),
-                        Condition::Hi | Condition::Gt => limit.checked_add(1),
-                        _ => None,
+                    let limit = u64::from(*limit);
+                    let last = match condition {
+                        Condition::Cc | Condition::Ge => limit.checked_sub(1),
+                        Condition::Hi | Condition::Gt => Some(limit),
+                        _ => return None,
                     };
+                    return Some(
+                        last.map_or(0, |last| last.saturating_mul(step).saturating_add(1)),
+                    );
                 }
             }
             // The index may be scaled after the check, but not replaced
-            let scales = match inst.mnemonic {
-                Mnemonic::Lsl | Mnemonic::Asl | Mnemonic::Ext => true,
-                Mnemonic::Add => inst.operands.iter().all(is_index),
-                _ => false,
-            };
-            if !scales && written_registers(inst) & register_bit(index_reg) != 0 {
-                return None;
+            if written_registers(inst) & register_bit(index_reg) != 0 {
+                let factor = match (inst.mnemonic, &inst.operands[..]) {
+                    (Mnemonic::Ext, _) => 1,
+                    (Mnemonic::Add, [from, _]) if is_index(from) => 2,
+                    (Mnemonic::Lsl | Mnemonic::Asl, [Operand::QuickImmediate(count), _]) => {
+                        1 << count
+                    }
+                    _ => return None,
+                };
+                step = step.saturating_mul(factor);
             }
             branch = inst.condition.filter(|_| inst.mnemonic == Mnemonic::Bcc);
         }
@@ -739,13 +757,14 @@ impl Tracer<'_> {
         let Some(start) = self.indexed_address(jump, inst, index) else {
             return BTreeSet::new();
         };
-        let count = self.index_limit(jump, &inst.operands[index]);
-        let count = count.unwrap_or(u32::MAX);
+        let limit = self.index_limit(jump, &inst.operands[index]);
+        let in_limit =
+            |at: HunkAddress| limit.is_none_or(|limit| u64::from(at.offset - start.offset) < limit);
 
         let mut entries = BTreeSet::new();
         let mut at = start;
         let mut end = None;
-        while (entries.len() as u32) < count && end.is_none_or(|end| at < end) {
+        while in_limit(at) && end.is_none_or(|end| at < end) {
             let inst = match self.look_at(at, &BTreeMap::new()) {
                 Found::Instruction(inst) => inst,
                 // Another jump may use the same table

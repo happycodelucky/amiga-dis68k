@@ -77,6 +77,13 @@ fn range_limits_the_listing() {
         ]
     );
 
+    // Without a start, a range looks like an option
+    for args in [["--range", "-4"], ["-r", "-4"]] {
+        let run = dis68k("test_startup.exe", &args);
+        assert_eq!(body(&run).len(), 3, "{args:?}: {}", run.stdout);
+        assert!(body(&run)[2].contains("movea.l"), "{}", run.stdout);
+    }
+
     let args = ["--no-line-numbers", "--range", "2:-"];
     let run = dis68k("test_sample.exe", &args);
     assert_eq!(run.stdout.matches("SECTION").count(), 1);
@@ -84,6 +91,44 @@ fn range_limits_the_listing() {
         body(&run).last().unwrap().split_once("ds.b").unwrap().1,
         "     16"
     );
+}
+
+#[test]
+fn names_cannot_control_the_terminal() {
+    // rts and nop, with a hunk name and a symbol that clear the screen
+    let name = u32::from_be_bytes(*b"\x1B[2J");
+    let longs = [
+        0x3F3,
+        0,
+        1,
+        0,
+        0,
+        1, // header
+        0x3E8,
+        1,
+        name, // HUNK_NAME
+        0x3E9,
+        1,
+        0x4E75_4E71, // HUNK_CODE
+        0x3F0,
+        1,
+        name,
+        0,
+        0, // HUNK_SYMBOL
+        0x3F2,
+    ];
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("escapes.exe");
+    std::fs::write(&file, longs.map(u32::to_be_bytes).concat()).unwrap();
+    let file = file.to_str().unwrap();
+    for (args, count) in [(&[][..], 3), (&["--hunk-info", "-v"], 2), (&["--json"], 0)] {
+        // An absolute path replaces that of the fixtures
+        let run = dis68k(file, args);
+        assert!(run.ok, "{}", run.stderr);
+        let raw = |c: char| c.is_control() && c != '\n';
+        assert!(!run.stdout.contains(raw), "{args:?}: {:?}", run.stdout);
+        let escaped = run.stdout.matches(r"\u{1b}[2J").count();
+        assert_eq!(escaped, count, "{args:?}: {}", run.stdout);
+    }
 }
 
 #[test]

@@ -189,6 +189,70 @@ fn checked_index_limits_a_jump_table() {
     assert_eq!(count.count(), 2, "{lines:#?}");
 }
 
+/// How many entries a table of two has in a listing, if `setup` leaves the
+/// index in D0. What follows the table would be valid entries too.
+fn table_before_code(setup: &[u16]) -> usize {
+    let mut words = setup.to_vec();
+    let branch = words
+        .iter()
+        .position(|&word| word == 0x6400 || word == 0x6200);
+    let after = |at: usize, words: &[u16]| (2 * (words.len() + 4) - at) as u16;
+    let branch = branch.unwrap();
+    // To the first target, which comes before the table
+    words[branch] |= after(2 * branch + 2, &words);
+    words.extend([0x4EFB, 0x0006]); // jmp table(pc,d0.w)
+    words.extend([0x4E75, 0x4E75]); // two targets
+    words.extend([0xFFFC, 0xFFFE]); // table
+    words.extend([0xFFFC, 0xFFFE, 0x4E75]);
+    words.resize(words.len().next_multiple_of(2), 0x4E71);
+    let lines = lines(&[code(&words)]);
+    let entries = lines.iter().filter(|line| line.starts_with("dc.w loc"));
+    entries.count()
+}
+
+#[test]
+fn limit_of_a_jump_table_depends_on_the_scale_of_its_index() {
+    let load = [0x303B, 0x000A]; // move.w table(pc,d0.w),d0
+    let entries = |check: &[u16], scale: &[u16]| table_before_code(&[check, scale, &load].concat());
+    let doubled = [0xD040]; // add.w d0,d0
+    let shifted = [0xE348]; // lsl.w #1,d0
+    let extended = [0x48C0]; // ext.l d0
+
+    // cmpi.w #n,d0; bcc.s or bhi.s
+    assert_eq!(entries(&[0x0C40, 2, 0x6400], &doubled), 2);
+    assert_eq!(entries(&[0x0C40, 2, 0x6400], &shifted), 2);
+    assert_eq!(entries(&[0x0C40, 1, 0x6200], &doubled), 2);
+
+    // The index is already in bytes when it is checked
+    assert_eq!(entries(&[0xD040, 0x0C40, 4, 0x6400], &[]), 2);
+    assert_eq!(entries(&[0xD040, 0x0C40, 4, 0x6400], &extended), 2);
+    assert_eq!(entries(&[0xD040, 0x0C40, 3, 0x6400], &[]), 2);
+    assert_eq!(entries(&[0xD040, 0x0C40, 2, 0x6200], &[]), 2);
+
+    // The operand scales it: move.w table(pc,d0.w*2),d0
+    let scaled = [0x0C40, 2, 0x6400, 0x303B, 0x020A];
+    assert_eq!(table_before_code(&scaled), 2);
+}
+
+#[test]
+fn limit_of_a_table_of_branches_is_in_bytes() {
+    let words = [
+        0x0C40, 0x0004, // 00 cmpi.w #4,d0
+        0x640A, //         04 bcc.s  $10
+        0x4EBB, 0x0002, // 06 jsr    table(pc,d0.w)
+        0x60F4, //         0A table: bra.s $00
+        0x60F2, //         0C bra.s  $00
+        0x60F0, //         0E not in the table, though it is a branch too
+        0x4E75, 0x4E71, // 10
+    ];
+    let file = parse_hunk_file(&build(&[code(&words)])).unwrap();
+    let result = disassemble(&file, &ListingOptions::default(), None);
+    let rows = result.hunks[0].rows.iter();
+    let called = rows.filter(|row| row.function.as_ref().is_some_and(|f| !f.callers.is_empty()));
+    let called: Vec<_> = called.map(|row| row.offset).collect();
+    assert_eq!(called, [0x0A, 0x0C]);
+}
+
 #[test]
 fn check_of_another_register_does_not_limit_a_jump_table() {
     let setup = [
@@ -491,6 +555,18 @@ fn entries_lead_to_code() {
         (6, RowKind::Instruction),
     ];
     assert_eq!(kinds(&options), (found, 1, vec![at(0), at(100)]));
+}
+
+#[test]
+fn entries_far_outside_the_hunk_fail() {
+    let file = parse_hunk_file(&build(&[code(&[0x4E75, 0x4E71])])).unwrap();
+    let entries = [4, 0x7FFF_FFFE, 0xFFFF_FFFC, 0xFFFF_FFFE, 0xFFFF_FFFF];
+    let options = ListingOptions {
+        entries: entries.map(|offset| HunkAddress { hunk: 0, offset }).into(),
+        ..Default::default()
+    };
+    let result = disassemble(&file, &options, None);
+    assert_eq!(result.failed_entries, options.entries);
 }
 
 #[test]

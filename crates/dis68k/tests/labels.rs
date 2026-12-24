@@ -1,7 +1,8 @@
 //! Labels in listings: which references get one, and where it is defined.
 
 use dis68k::{
-    generate_listing, parse_hunk_file, CpuVariant, HunkAddress, ListingOptions, SymbolResolver,
+    escape_controls, generate_listing, parse_hunk_file, CpuVariant, HunkAddress, ListingOptions,
+    SymbolResolver,
 };
 use std::collections::BTreeSet;
 
@@ -392,6 +393,28 @@ fn a_pointer_ends_a_string() {
     assert_eq!(text[0], "dc.l $61626364");
     assert!(text[1].starts_with("dc.l dat_0010+"), "{text:?}");
     assert_eq!(text[2], "dc.b \"ijkl\",0,0");
+}
+
+#[test]
+fn control_characters_in_names_are_escaped() {
+    // bra to the symbol, so that its name is also in an operand
+    let hunk = TestHunk {
+        symbols: &[(b"\x1B[2J", 4), (b"a\nb\x7F", 0)],
+        ..code(&[0x6002, 0x4E71, 0x4E75, 0x4E71])
+    };
+    let lines = lines(&[hunk]);
+    assert_eq!(
+        lines[..5],
+        [
+            r"a\nb\u{7f}:",
+            r"bra \u{1b}[2J",
+            "nop",
+            r"\u{1b}[2J:",
+            "rts"
+        ],
+        "{lines:#?}"
+    );
+    assert_eq!(escape_controls("plain é"), "plain é");
 }
 
 #[test]

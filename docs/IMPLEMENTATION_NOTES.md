@@ -166,6 +166,7 @@ A word that is not an instruction becomes `Mnemonic::Dc` with `Size::Word`. It a
 
 - A7 prints as `sp` everywhere, as Amiga assemblers do.
 - Hexadecimal numbers start with `$`. Their number of digits follows their size: `$0A`, `$1234`, `$00001000`.
+- Control characters in names print as escapes such as `\u{1b}`, so that a crafted file cannot send commands to the terminal.
 - Branches print their target, not their displacement: `beq loc_001A`, or `beq $0000001A` without symbols.
 
 ## Tests

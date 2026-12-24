@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::hunk::types::{Hunk, HunkFile, HunkType};
 use crate::m68k::variants::CpuVariant;
 use crate::symbols::references::HunkAddress;
@@ -46,6 +48,26 @@ impl Default for ListingOptions {
 pub struct ListingLine {
     pub line_number: u32,
     pub text: String,
+}
+
+/// Write control characters as escapes, such as `\u{1b}`.
+///
+/// Names in a file can hold anything. Printed as they are, some would send
+/// commands to the user's terminal. Listings are already escaped, but names in
+/// a [`HunkFile`] or a [`Disassembly`] are not.
+pub fn escape_controls(text: &str) -> Cow<'_, str> {
+    if !text.contains(char::is_control) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Generate a disassembly listing from a parsed hunk file.
@@ -170,10 +192,11 @@ impl Writer<'_> {
     fn push(&mut self, text: String) {
         let line_number = self.lines.len() as u32 + 1;
         self.after_blank = text.is_empty();
+        let text = escape_controls(&text);
         let text = if self.options.show_line_numbers {
             format!("{line_number:5}  {text}")
         } else {
-            text
+            text.into_owned()
         };
         self.lines.push(ListingLine { line_number, text });
     }

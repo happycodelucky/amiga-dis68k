@@ -3,7 +3,7 @@ use std::io::Write as _;
 use std::process;
 
 use clap::Parser;
-use dis68k::{Disassembly, HunkAddress, HunkFile, HunkRange, RowKind, Symbol};
+use dis68k::{escape_controls, Disassembly, HunkAddress, HunkFile, HunkRange, RowKind, Symbol};
 
 mod json;
 
@@ -50,6 +50,7 @@ struct Cli {
         short,
         long,
         value_name = "[HUNK:]START-END",
+        allow_hyphen_values = true,
         conflicts_with = "hunk_info"
     )]
     range: Vec<HunkRange>,
@@ -320,7 +321,7 @@ fn hunk_info(hunk_file: &HunkFile, cli: &Cli) -> String {
         );
 
         if let Some(name) = &hunk.name {
-            let _ = writeln!(out, "           name: \"{}\"", name);
+            let _ = writeln!(out, "           name: \"{}\"", escape_controls(name));
         }
 
         if !hunk.relocations.is_empty() {
@@ -342,7 +343,8 @@ fn hunk_info(hunk_file: &HunkFile, cli: &Cli) -> String {
             let _ = writeln!(out, "           symbols: {}", hunk.symbols.len());
             if cli.verbose {
                 for sym in &hunk.symbols {
-                    let _ = writeln!(out, "             0x{:08X}  {}", sym.value, sym.name);
+                    let name = escape_controls(&sym.name);
+                    let _ = writeln!(out, "             0x{:08X}  {name}", sym.value);
                 }
             }
         }

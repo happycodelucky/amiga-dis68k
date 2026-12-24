@@ -144,7 +144,8 @@ fn string(text: &str) -> String {
     for c in text.chars() {
         match c {
             '"' | '\\' => out.extend(['\\', c]),
-            '\0'..='\x1F' => {
+            // JSON allows some of these, but a terminal may act on them
+            _ if c.is_control() => {
                 let _ = write!(out, "\\u{:04x}", u32::from(c));
             }
             _ => out.push(c),
@@ -161,7 +162,10 @@ mod tests {
     #[test]
     fn strings_are_escaped() {
         assert_eq!(string("plain"), r#""plain""#);
-        assert_eq!(string("a\"b\\c\n\u{1b}é"), r#""a\"b\\c\u000a\u001bé""#);
+        assert_eq!(
+            string("a\"b\\c\n\u{1b}é\u{9b}"),
+            r#""a\"b\\c\u000a\u001bé\u009b""#
+        );
         assert_eq!(strings(&[]), "[]");
     }
 }
