@@ -83,3 +83,10 @@ fn pack_adjustment_is_a_word() {
         "pack.w d0,d1,#$FFF0"
     );
 }
+
+#[test]
+fn empty_register_list_is_still_an_operand() {
+    let cpu = CpuVariant::M68000;
+    assert_eq!(text(&[0x4CD2, 0x0000], cpu), "movem.l (a2),#0");
+    assert_eq!(text(&[0x48A7, 0x0000], cpu), "movem.w #0,-(sp)");
+}
