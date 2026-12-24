@@ -44,11 +44,13 @@ fn test_scaled_index_x2() {
     match &inst.operands[0] {
         Operand::Ea(EffectiveAddress::AddressBaseDisplacement {
             reg,
+            base_suppressed,
             base_disp,
             index_reg,
             index_size,
             scale,
         }) => {
+            assert!(!base_suppressed);
             assert_eq!(*reg, 0);
             assert_eq!(*base_disp, 0);
             assert!(index_reg.is_some());

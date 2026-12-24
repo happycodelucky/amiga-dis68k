@@ -104,7 +104,7 @@ fn test_bfchg_width_zero_means_32() {
         inst.operands[1],
         Operand::BitField {
             offset: BitFieldParam::Immediate(0),
-            width: BitFieldParam::Immediate(0), // 0 encodes as 32
+            width: BitFieldParam::Immediate(32), // 0 encodes as 32
         }
     );
 }

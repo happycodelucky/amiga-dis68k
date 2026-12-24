@@ -48,6 +48,8 @@ pub enum EffectiveAddress {
     /// (bd,An,Xn.size*scale) — base displacement with scaled index (68020+)
     AddressBaseDisplacement {
         reg: u8,
+        /// Base register suppressed (ZAn): it contributes zero.
+        base_suppressed: bool,
         base_disp: i32,
         index_reg: Option<IndexRegister>,
         index_size: Option<Size>,
@@ -55,7 +57,9 @@ pub enum EffectiveAddress {
     },
     /// ([bd,An],Xn.size*scale,od) — memory indirect post-indexed (68020+)
     AddressMemoryIndirectPost {
-        reg: Option<u8>, // None = base register suppressed
+        reg: u8,
+        /// Base register suppressed (ZAn): it contributes zero.
+        base_suppressed: bool,
         base_disp: i32,
         outer_disp: i32,
         index_reg: Option<IndexRegister>,
@@ -64,7 +68,9 @@ pub enum EffectiveAddress {
     },
     /// ([bd,An,Xn.size*scale],od) — memory indirect pre-indexed (68020+)
     AddressMemoryIndirectPre {
-        reg: Option<u8>,
+        reg: u8,
+        /// Base register suppressed (ZAn): it contributes zero.
+        base_suppressed: bool,
         base_disp: i32,
         outer_disp: i32,
         index_reg: Option<IndexRegister>,
@@ -73,6 +79,8 @@ pub enum EffectiveAddress {
     },
     /// (bd,PC,Xn.size*scale) — PC-relative base displacement with scaled index (68020+)
     PcBaseDisplacement {
+        /// PC suppressed (ZPC): it contributes zero.
+        base_suppressed: bool,
         base_disp: i32,
         index_reg: Option<IndexRegister>,
         index_size: Option<Size>,
@@ -80,6 +88,8 @@ pub enum EffectiveAddress {
     },
     /// ([bd,PC],Xn.size*scale,od) — PC-relative memory indirect post-indexed (68020+)
     PcMemoryIndirectPost {
+        /// PC suppressed (ZPC): it contributes zero.
+        base_suppressed: bool,
         base_disp: i32,
         outer_disp: i32,
         index_reg: Option<IndexRegister>,
@@ -88,6 +98,8 @@ pub enum EffectiveAddress {
     },
     /// ([bd,PC,Xn.size*scale],od) — PC-relative memory indirect pre-indexed (68020+)
     PcMemoryIndirectPre {
+        /// PC suppressed (ZPC): it contributes zero.
+        base_suppressed: bool,
         base_disp: i32,
         outer_disp: i32,
         index_reg: Option<IndexRegister>,
@@ -130,5 +142,53 @@ impl EffectiveAddress {
             // All other modes are 68000
             _ => CpuVariant::M68000,
         }
+    }
+}
+
+/// A set of addressing modes, used to say which operands an instruction accepts.
+///
+/// The names follow the categories in the M68000 Programmer's Reference Manual.
+/// Bits 0-6 are modes 0-6; bits 7-11 are mode 7, registers 0-4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EaClass(u16);
+
+impl EaClass {
+    pub(crate) const DATA_REGISTER: Self = EaClass(1 << 0);
+    pub(crate) const POSTINCREMENT: Self = EaClass(1 << 3);
+    pub(crate) const PREDECREMENT: Self = EaClass(1 << 4);
+    pub(crate) const PC_RELATIVE: Self = EaClass(0b11 << 9);
+    /// Every mode.
+    pub(crate) const ANY: Self = EaClass(0xFFF);
+    /// Everything except An.
+    pub(crate) const DATA: Self = EaClass(0xFFD);
+    /// Writable operands: no PC-relative or immediate modes.
+    pub(crate) const ALTERABLE: Self = EaClass(0x1FF);
+    pub(crate) const DATA_ALTERABLE: Self = EaClass(0x1FD);
+    pub(crate) const MEMORY_ALTERABLE: Self = EaClass(0x1FC);
+    /// Memory operands with a fixed address: (An), (d,An), indexed, absolute.
+    pub(crate) const CONTROL_ALTERABLE: Self = EaClass(0x1E4);
+    /// `CONTROL_ALTERABLE` plus PC-relative.
+    pub(crate) const CONTROL: Self = EaClass(0x7E4);
+
+    /// Modes a plain source operand may use: An is not available as a byte.
+    pub(crate) fn source(size: Size) -> Self {
+        if size == Size::Byte {
+            Self::DATA
+        } else {
+            Self::ANY
+        }
+    }
+
+    pub(crate) const fn or(self, other: Self) -> Self {
+        EaClass(self.0 | other.0)
+    }
+
+    pub(crate) fn contains(self, mode: u8, reg: u8) -> bool {
+        let bit = match (mode, reg) {
+            (0..=6, _) => mode,
+            (7, 0..=4) => 7 + reg,
+            _ => return false,
+        };
+        self.0 & (1 << bit) != 0
     }
 }
