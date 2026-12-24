@@ -96,15 +96,17 @@ An undecoded instruction also makes its extension words print as code, so these 
 - [ ] **T4.6 Hardware and structure names (M).** Custom chip registers (`$DFF000`), CIA registers and common exec offsets.
 - [ ] **T4.7 Functions and cross-references (M).** Mark function starts and list callers.
 
-## M5: Reassemblable output and release
+## M5: Command line for analysis
 
-- [ ] **T5.1 Reassembly mode (L).** Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns. Symbols that repeat a name, or that match a generated one such as `loc_001A`, must be made unique.
-- [ ] **T5.2 Round-trip test (M).** Disassemble, assemble with vasm, and compare bytes for every fixture. This is the strongest correctness check available.
+The aim is to read and analyse programs, not to rebuild them, so reassembly and release work moved to after 1.0.
+
 - [ ] **T5.3 CLI polish (S).** Entry points and address ranges, a user symbol file, JSON output, and `--verbose` that does something outside `--hunk-info`.
-- [ ] **T5.4 Release (S).** Licence file, crate metadata, API docs, changelog and prebuilt binaries.
 
 ## After 1.0
 
+- [ ] **T5.1 Reassembly mode (L).** Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns. Symbols that repeat a name, or that match a generated one such as `loc_001A`, must be made unique.
+- [ ] **T5.2 Round-trip test (M).** Disassemble, assemble with vasm, and compare bytes for every fixture. Needs T5.1. This is the strongest correctness check available.
+- [ ] **T5.4 Release (S).** Licence file, crate metadata, API docs, changelog and prebuilt binaries.
 - [ ] FPU (68881/68882, 68040, 68060).
 - [ ] Per-CPU availability. `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM` and `RTM` (68020 only, checked as a special case), `MOVEP` on the 68060 and others. Use a set of supported CPUs.
 - [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, `LPSTOP`, and the 68060's `HALT` and `PULSE`.
@@ -116,7 +118,7 @@ An undecoded instruction also makes its extension words print as code, so these 
 
 ## Order
 
-M0 and M1 first; T1.1 is worth doing on day one. T2.1 must land before the rest of M2 and before T4.1 and T4.3. M3 is independent and can run alongside M2. T5.2 can start as soon as M2 is done, and will find bugs the other tests miss.
+M0 and M1 first; T1.1 is worth doing on day one. T2.1 must land before the rest of M2 and before T4.1 and T4.3. M3 is independent and can run alongside M2.
 
 ## Sources
 
