@@ -8,8 +8,8 @@ Audited 2026-12-23 at commit `dd4cfec`. M1 and most of M0 were finished the same
 
 | Area | State | Evidence |
 |---|---|---|
-| 68000 decoding | Good | All 65,536 opcodes agree with a separate legality table |
-| 68010/68020+ | Partial | What is decoded agrees with the table; missing instructions are in M3 |
+| 68000 decoding | Good | All 65,536 opcodes agree with a separate legality table, and decoded text agrees with GNU `objdump` |
+| 68010/68020+ | Partial | What is decoded agrees with the table and with GNU `objdump`; missing instructions are in M3 |
 | 68040/68060 | Not supported | Accepted by `--cpu`, but decoded as a 68020 |
 | Hunk parsing | Good for executables | Object files and overlays are after 1.0 |
 | OS call names | Correct but limited | Exec only, and only where A6 was visibly loaded: 101 of 157 calls in the 83 KB fixture |
@@ -28,7 +28,7 @@ Do this first. The LVO errors survived because the table and its tests came from
 
 - [x] **T0.1 Opcode legality sweep (M).** Add a test that checks all 65,536 first words against an independent legality table (mask, match, allowed EA classes). *Done when:* it runs in `cargo test`, with today's failures listed as known and the list shrinking to zero in M1.
 - [x] **T0.2 Snapshot tests (S).** Nothing in the test suite reads `tests/fixtures/`. Add full-listing snapshots for the fixtures and for small hand-built hunk files.
-- [ ] **T0.3 External cross-check (M).** Compare decoded text and length with an independent tool (vasm, Musashi or Capstone) for each CPU. Needs a tool installed; keep it optional locally and run it in CI. *Blocked:* no such tool is installed here. Candidate: GNU `objdump`, from Homebrew `m68k-elf-binutils` locally and the Ubuntu package `binutils-m68k-linux-gnu` in CI.
+- [ ] **T0.3 External cross-check (M).** Compare decoded text and length with an independent tool (vasm, Musashi or Capstone) for each CPU. Needs a tool installed; keep it optional locally and run it in CI. *Status:* compared once by hand with GNU `objdump` 2.47 (Homebrew `m68k-elf-binutils`) on 2026-12-23: every opcode on all six CPUs with varied extension words, plus every position in the code of `test_multi_hunk.exe`. Wherever both decode an instruction they agree on mnemonic, operands and length. It found one bug, an empty `movem` register list printing nothing (fixed), and confirmed the gaps in M3. Still to do: put the comparison in the repo and run it in CI (Ubuntu package `binutils-m68k-linux-gnu`).
 - [ ] **T0.4 Replace the fixtures (S).** `test_startup.exe` is malformed: its code size includes the `HUNK_END` word, so the listing ends with a bogus `ori.b #$F2,d0`. `test_multi_hunk.exe` is DMS, a third-party 1989-93 program; confirm it may be redistributed or replace it with a program built from our own source. *Status:* `test_startup.exe` is fixed and `test_sample.exe` added, both built in `tests/snapshots.rs`. No test uses `test_multi_hunk.exe`; keeping or removing it is still to be decided.
 - [x] **T0.5 CI (S).** Add clippy with warnings denied (11 library warnings today), `cargo fmt --check`, and a `wasm32-unknown-unknown` build of the library.
 - [x] **T0.6 Correct the docs (S).** `CLAUDE.md` says 39 tests and "Phase 3 not started"; `README.md` says 102 tests and its library example no longer compiles (`generate_listing` takes three arguments); `IMPLEMENTATION_NOTES.md` lists finished work as missing. Point `CLAUDE.md` here.
@@ -106,7 +106,7 @@ Mnemonics exist in `instruction.rs` for several of these but nothing decodes the
 ## After 1.0
 
 - [ ] FPU (68881/68882, 68040, 68060).
-- [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, and `LPSTOP`.
+- [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, `LPSTOP`, and the 68060's `HALT` and `PULSE`.
 - [ ] Object files and libraries (`HUNK_UNIT`, `HUNK_LIB`, `HUNK_INDEX`) with `HUNK_EXT` parsed.
 - [ ] Overlay executables, which currently stop at the overlay hunk.
 - [ ] `HUNK_DEBUG` line information. Only the last debug block per hunk is kept today.

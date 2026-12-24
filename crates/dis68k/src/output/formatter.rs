@@ -498,6 +498,11 @@ fn format_register_list(mask: u16, inst: &Instruction) -> String {
         mask
     };
 
+    // Legal but pointless; assemblers write it as an immediate zero
+    if mask == 0 {
+        return "#0".to_string();
+    }
+
     let mut parts = Vec::new();
 
     // Data registers (bits 0-7)

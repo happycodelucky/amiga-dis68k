@@ -201,7 +201,8 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
     let mut warnings = Vec::new();
     // True between a content hunk and its HUNK_END
     let mut hunk_open = false;
-    // A HUNK_NAME waiting for the content hunk it names
+    // A HUNK_NAME whose hunk is not known yet. It names the next content hunk,
+    // unless the open hunk ends first.
     let mut pending_name: Option<String> = None;
 
     while !cursor.is_eof() {
@@ -331,6 +332,9 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             HunkType::End => {
+                if hunk_open {
+                    name_last_hunk(&mut hunks, &mut pending_name);
+                }
                 hunk_open = false;
                 // If we've parsed all hunks, we can stop
                 if hunks.len() >= num_hunks {
@@ -339,13 +343,7 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             HunkType::Name => {
-                let name = cursor.read_amiga_string()?;
-                // Names normally come before the hunk they describe, but
-                // accept one inside a hunk that has no name yet.
-                match hunks.last_mut() {
-                    Some(hunk) if hunk_open && hunk.name.is_none() => hunk.name = Some(name),
-                    _ => pending_name = Some(name),
-                }
+                pending_name = Some(cursor.read_amiga_string()?);
             }
 
             HunkType::Ext => {
@@ -384,6 +382,11 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
         }
     }
 
+    // The last hunk may also lack its HUNK_END
+    if hunk_open {
+        name_last_hunk(&mut hunks, &mut pending_name);
+    }
+
     if hunks.len() != num_hunks {
         return Err(HunkError::HunkCountMismatch {
             expected: num_hunks,
@@ -399,6 +402,13 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
         last_hunk,
         warnings,
     })
+}
+
+/// Give the last hunk a name found inside it, unless it already has one.
+fn name_last_hunk(hunks: &mut [Hunk], pending_name: &mut Option<String>) {
+    if let Some(hunk) = hunks.last_mut().filter(|hunk| hunk.name.is_none()) {
+        hunk.name = pending_name.take();
+    }
 }
 
 /// Report relocations that point outside their hunk or at a missing hunk.
@@ -893,9 +903,18 @@ mod tests {
         assert_eq!(result.hunks[0].name.as_deref(), Some("text"));
         assert_eq!(result.hunks[1].name.as_deref(), Some("data"));
 
+        // Inside its hunk, with and without HUNK_END
         let body = [CODE, 1, RTS_RTS, NAME, 1, text, END];
-        let result = parse_hunk_file(&file(&[1], &body)).unwrap();
-        assert_eq!(result.hunks[0].name.as_deref(), Some("text"));
+        for body in [&body[..], &body[..6]] {
+            let result = parse_hunk_file(&file(&[1], body)).unwrap();
+            assert_eq!(result.hunks[0].name.as_deref(), Some("text"));
+        }
+
+        // Without HUNK_END, a name before the next hunk belongs to that hunk
+        let body = [CODE, 1, RTS_RTS, NAME, 1, data, DATA, 1, 5, END];
+        let result = parse_hunk_file(&file(&[1, 1], &body)).unwrap();
+        assert_eq!(result.hunks[0].name, None);
+        assert_eq!(result.hunks[1].name.as_deref(), Some("data"));
     }
 
     #[test]
