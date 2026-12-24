@@ -89,6 +89,19 @@ fn pointers_lead_to_code_only_if_it_decodes() {
 }
 
 #[test]
+fn branch_out_of_the_hunk_is_not_code() {
+    let words = [
+        0x41FA, 0x0006, // 00 lea table(pc),a0
+        0x4E75, 0x4E71, // 04
+        0x6000, 0x7000, // 08 also means bra $700A
+    ];
+    assert_eq!(
+        lines(&[code(&words)])[2..],
+        ["dc.w $4E71", "dc.l $60007000"]
+    );
+}
+
+#[test]
 fn code_cannot_start_inside_a_pointer() {
     let words = [
         0x6004, // 00 bra.s 06
@@ -119,7 +132,9 @@ fn jump_table(setup: &[u16], base: usize) -> Vec<String> {
         let target = format!("moveq #{number},d0");
         assert!(lines.contains(&target), "{target} in {lines:#?}");
     }
-    let entries = lines.into_iter().filter(|line| line.starts_with("dc.w"));
+    let entries = lines
+        .into_iter()
+        .filter(|line| line.starts_with("dc.w loc"));
     entries.collect()
 }
 
@@ -169,6 +184,54 @@ fn checked_index_limits_a_jump_table() {
     let lines = lines(&[code(&words)]);
     let count = lines.iter().filter(|line| line.starts_with("dc.w loc"));
     assert_eq!(count.count(), 2, "{lines:#?}");
+}
+
+#[test]
+fn check_of_another_register_does_not_limit_a_jump_table() {
+    let setup = [
+        0x0C43, 0x0001, // 00 cmpi.w #1,d3
+        0x64FA, //         04 bcc.s  $00
+        0xD040, //         06 add.w  d0,d0
+        0x303B, 0x0006, // 08 move.w table(pc,d0.w),d0
+        0x4EFB, 0x0002, // 0C jmp    table(pc,d0.w)
+    ];
+    assert_eq!(jump_table(&setup, 16).len(), 3);
+
+    // The register is replaced after the check
+    let setup = [
+        0x0C40, 0x0001, // 00 cmpi.w #1,d0
+        0x64FA, //         04 bcc.s  $00
+        0x3003, //         06 move.w d3,d0
+        0x303B, 0x0006, // 08 move.w table(pc,d0.w),d0
+        0x4EFB, 0x0002, // 0C jmp    table(pc,d0.w)
+    ];
+    assert_eq!(jump_table(&setup, 16).len(), 3);
+}
+
+#[test]
+fn jump_table_after_its_targets_stops_at_code() {
+    let mut words = vec![
+        0x41FA, 0x0018, // 00 lea    function(pc),a0
+        0x6008, //         04 bra.s  $0E
+        0x7001, 0x4E75, // 06
+        0x7002, 0x4E75, // 0A
+        0x303B, 0x0006, // 0E move.w table(pc,d0.w),d0
+        0x4EFB, 0x0002, // 12 jmp    table(pc,d0.w)
+        0xFFF0, 0xFFF4, // 16 table
+        0x2F0A, 0x245F, // 1A function: move.l a2,-(sp); movea.l (sp)+,a2
+        0x4E75, //         1E
+    ];
+    // Something that $2F0A leads to if it is read as an offset
+    words.resize(0x1900, 0x4E71);
+    words.extend([0x4E75, 0x4E75]);
+    let lines = lines(&[code(&words)]);
+    let table = lines.iter().position(|line| line.starts_with("dc.w loc"));
+    let after = &lines[table.unwrap() + 2..];
+    assert_eq!(
+        after[..3],
+        ["move.l a2,-(sp)", "movea.l (sp)+,a2", "rts"],
+        "{lines:#?}"
+    );
 }
 
 #[test]
@@ -290,6 +353,40 @@ fn library_that_is_not_certain() {
         0x2C41, 0x4E75, // 1A movea.l d1,a6; rts
     ];
     assert!(with_library("dos.library", &changed, &[]).is_empty());
+}
+
+#[test]
+fn library_is_not_certain_after_a_shared_jump_table() {
+    // One jump has ExecBase in A6, the other dos.library
+    let offsets = [
+        0x4A81, //         10 tst.l   d1
+        0x6708, //         12 beq.s   $1C
+        0x303B, 0x0010, // 14 move.w  table(pc,d0.w),d0
+        0x4EFB, 0x000C, // 18 jmp     table(pc,d0.w)
+        0x2C40, //         1C movea.l d0,a6
+        0x303B, 0x0006, // 1E move.w  table(pc,d0.w),d0
+        0x4EFB, 0x0002, // 22 jmp     table(pc,d0.w)
+        0x0004, 0x000A, // 26 table
+        0x4EAE, 0xFF3A, // 2A jsr     -198(a6)
+        0x4E75, //         2E
+        0x4EAE, 0xFFC4, // 30 jsr     -60(a6)
+        0x4E75,
+    ];
+    assert!(with_library("dos.library", &offsets, &[]).is_empty());
+
+    let branches = [
+        0x4A81, //         10 tst.l   d1
+        0x6704, //         12 beq.s   $18
+        0x4EFB, 0x0008, // 14 jmp     table(pc,d0.w)
+        0x2C40, //         18 movea.l d0,a6
+        0x4EFB, 0x0002, // 1A jmp     table(pc,d0.w)
+        0x6002, 0x6006, // 1E table
+        0x4EAE, 0xFF3A, // 22 jsr     -198(a6)
+        0x4E75, //         26
+        0x4EAE, 0xFFC4, // 28 jsr     -60(a6)
+        0x4E75,
+    ];
+    assert!(with_library("dos.library", &branches, &[]).is_empty());
 }
 
 #[test]

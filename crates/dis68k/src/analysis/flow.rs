@@ -45,6 +45,15 @@ pub(crate) struct JumpOffset {
     pub target: HunkAddress,
 }
 
+/// A table of word offsets that a jump goes through.
+struct OffsetTable {
+    start: HunkAddress,
+    /// The address that the offsets are relative to.
+    base: HunkAddress,
+    /// The number of entries, if the program checks the index.
+    limit: Option<u32>,
+}
+
 /// What happens after an instruction.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Exits {
@@ -91,6 +100,7 @@ pub(crate) fn trace(
     entries: &[HunkAddress],
 ) -> Flow {
     let positions = file.hunks.iter().enumerate();
+    let size = file.hunks.iter().map(|h| h.data.len()).sum::<usize>();
     let mut tracer = Tracer {
         file,
         relocations,
@@ -108,7 +118,8 @@ pub(crate) fn trace(
             .iter()
             .map(|h| StringFinder::new(&h.data))
             .collect(),
-        attempts_left: file.hunks.iter().map(|h| h.data.len()).sum::<usize>() * 8,
+        attempts_left: size * 8,
+        shared_left: size,
     };
     tracer.run(entries);
     let Flow {
@@ -143,6 +154,9 @@ struct Tracer<'a> {
     /// Instructions that failed attempts may still decode, so that a crafted
     /// file cannot make the search take very long.
     attempts_left: usize,
+    /// Jump table entries that may still be used by more than one jump, for
+    /// the same reason.
+    shared_left: usize,
 }
 
 /// What is at a location that execution may reach.
@@ -319,7 +333,8 @@ impl Tracer<'_> {
                 Found::Known => continue,
                 // Real code has no use for these
                 Found::Instruction(inst)
-                    if !matches!(inst.mnemonic, Mnemonic::Illegal | Mnemonic::TrapA) =>
+                    if !matches!(inst.mnemonic, Mnemonic::Illegal | Mnemonic::TrapA)
+                        && !self.leaves_hunk(at, &inst) =>
                 {
                     inst
                 }
@@ -394,6 +409,19 @@ impl Tracer<'_> {
         (next, target)
     }
 
+    /// Whether an instruction jumps to a fixed distance that is outside its
+    /// hunk. The system can load the next hunk anywhere, so no program does.
+    fn leaves_hunk(&self, at: HunkAddress, inst: &Instruction) -> bool {
+        exits(inst).target.is_some_and(|index| {
+            let operand = &inst.operands[index];
+            is_direct(operand)
+                && !matches!(operand, Operand::Ea(EffectiveAddress::AbsoluteLong(_)))
+                && self
+                    .operand_location(at, inst, index, OperandPart::Main)
+                    .is_none()
+        })
+    }
+
     fn operand_location(
         &self,
         at: HunkAddress,
@@ -454,7 +482,7 @@ impl Tracer<'_> {
     /// Find where a jump that depends on a register can go.
     fn follow_dispatch(&mut self, at: HunkAddress) {
         let targets = match self.offset_table(at) {
-            Some((table, base)) => self.read_offsets(at, table, base),
+            Some(table) => self.read_offsets(table),
             None => self.branch_table(at),
         };
         if exits(&self.flow.instructions[&at]).call {
@@ -501,8 +529,7 @@ impl Tracer<'_> {
             .filter(|_| loads)
     }
 
-    /// Recognise a jump through a table of word offsets, and return the table
-    /// and the address that the offsets are relative to.
+    /// Recognise a jump through a table of word offsets.
     ///
     /// Compilers and people write these forms, among others:
     ///
@@ -511,7 +538,7 @@ impl Tracer<'_> {
     /// jmp    base(pc,d0.w)        move.w (a0,d0.w),d0    adda.w (a0,d0.w),a0
     ///                             jmp    (a0,d0.w)       jmp    (a0)
     /// ```
-    fn offset_table(&self, at: HunkAddress) -> Option<(HunkAddress, HunkAddress)> {
+    fn offset_table(&self, at: HunkAddress) -> Option<OffsetTable> {
         let jump = &self.flow.instructions[&at];
         let Operand::Ea(target) = jump.operands.last()? else {
             return None;
@@ -535,12 +562,16 @@ impl Tracer<'_> {
             return None;
         }
 
-        let table = self.indexed_address(load_at, load, 0)?;
+        let start = self.indexed_address(load_at, load, 0)?;
         let base = match *target {
             EffectiveAddress::AddressIndirect(reg) => self.address_before(load_at, reg)?,
             _ => self.indexed_address(at, jump, jump.operands.len() - 1)?,
         };
-        Some((table, base))
+        Some(OffsetTable {
+            start,
+            base,
+            limit: self.index_limit(load_at, &load.operands[0]),
+        })
     }
 
     /// The address that an indexed operand adds its index register to.
@@ -563,72 +594,130 @@ impl Tracer<'_> {
 
     /// Read a table of word offsets. It ends where the first target after it
     /// begins, or earlier if the program checks the index.
-    fn read_offsets(
-        &mut self,
-        jump: HunkAddress,
-        table: HunkAddress,
-        base: HunkAddress,
-    ) -> BTreeSet<HunkAddress> {
-        let Some(&position) = self.positions.get(&table.hunk) else {
+    fn read_offsets(&mut self, table: OffsetTable) -> BTreeSet<HunkAddress> {
+        let OffsetTable { start, base, limit } = table;
+        let Some(&position) = self.positions.get(&start.hunk) else {
             return BTreeSet::new();
         };
         let data = &self.file.hunks[position].data;
-        let count = self.index_limit(jump).unwrap_or(u32::MAX);
 
-        let mut targets = BTreeSet::new();
+        // Each word, its target, and whether an earlier jump has read it
+        let mut entries: Vec<(HunkAddress, HunkAddress, bool)> = Vec::new();
         let mut end = None;
-        for index in 0..count {
-            let Some(word) = moved(table, 2 * i64::from(index)) else {
-                break;
+        let complete = loop {
+            let Some(word) = moved(start, 2 * entries.len() as i64) else {
+                break false;
             };
-            let at = word.offset as usize;
-            let Some(&[high, low]) = data.get(at..at + 2) else {
-                break;
-            };
-            let last = HunkAddress {
-                offset: word.offset + 1,
-                ..word
-            };
-            let taken = !word.offset.is_multiple_of(2)
+            if limit.is_some_and(|limit| entries.len() as u32 >= limit)
                 || end.is_some_and(|end| word >= end)
-                || self.flow.offsets.contains_key(&word)
-                || self.instruction_covering(last).is_some()
-                || self.relocations[position].overlap(word.offset, 2);
-            if taken {
-                break;
+            {
+                break true;
             }
-            let distance = i16::from_be_bytes([high, low]);
-            let Some(target) = moved(base, distance.into()) else {
-                break;
+            let shared = self.flow.offsets.get(&word).copied();
+            let target = if let Some(entry) = shared {
+                // Another table starts here, unless this one is used twice
+                if entry.base != base || !self.may_share() {
+                    break true;
+                }
+                entry.target
+            } else {
+                let last = HunkAddress {
+                    offset: word.offset + 1,
+                    ..word
+                };
+                if self.instruction_covering(last).is_some() {
+                    break true;
+                }
+                let at = word.offset as usize;
+                let Some(&[high, low]) = data.get(at..at + 2) else {
+                    break false;
+                };
+                if !word.offset.is_multiple_of(2)
+                    || self.relocations[position].overlap(word.offset, 2)
+                {
+                    break false;
+                }
+                let distance = i16::from_be_bytes([high, low]);
+                let Some(target) = moved(base, distance.into()) else {
+                    break false;
+                };
+                if let Found::Nothing = self.look_at(target, &BTreeMap::new()) {
+                    break false;
+                }
+                self.flow.offsets.insert(word, JumpOffset { base, target });
+                target
             };
-            if let Found::Nothing = self.look_at(target, &BTreeMap::new()) {
-                break;
-            }
-            self.flow.offsets.insert(word, JumpOffset { base, target });
-            targets.insert(target);
+            entries.push((word, target, shared.is_some()));
             if target > word && end.is_none_or(|end| target < end) {
                 end = Some(target);
             }
+        };
+
+        if !complete {
+            // With every target before the table, nothing marks its end. What
+            // follows was then read as offsets, and the first that seems to
+            // lead forward gives it away.
+            let mut backward = false;
+            let wrong = entries.iter().position(|&(word, target, _)| {
+                backward |= target < word;
+                backward && target > word
+            });
+            for (word, _, shared) in entries.split_off(wrong.unwrap_or(entries.len())) {
+                if !shared {
+                    self.flow.offsets.remove(&word);
+                }
+            }
         }
-        targets
+        entries.into_iter().map(|(_, target, _)| target).collect()
     }
 
-    /// How many values the index of a jump can have, if the program checks it
-    /// just before: `cmpi.w #6,d0` then `bcc`.
-    fn index_limit(&self, jump: HunkAddress) -> Option<u32> {
+    /// Whether another jump may use a table entry that has been read before.
+    fn may_share(&mut self) -> bool {
+        let left = self.shared_left.checked_sub(1);
+        self.shared_left = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// How many values the index register of an operand can have, if the
+    /// program checks it just before: `cmpi.w #6,d0` then `bcc`.
+    fn index_limit(&self, at: HunkAddress, operand: &Operand) -> Option<u32> {
+        let &Operand::Ea(
+            EffectiveAddress::PcIndex { index_reg, .. }
+            | EffectiveAddress::AddressIndex { index_reg, .. },
+        ) = operand
+        else {
+            return None;
+        };
+        let is_index = |operand: &Operand| match (operand, index_reg) {
+            (Operand::Ea(EffectiveAddress::DataDirect(n)), IndexRegister::Data(index)) => {
+                *n == index
+            }
+            _ => false,
+        };
         let mut branch = None;
-        for (_, inst) in self.before(jump) {
+        for (_, inst) in self.before(at) {
             if let (
                 Mnemonic::Cmpi,
                 Some(condition),
-                [Operand::Ea(EffectiveAddress::Immediate(limit)), Operand::Ea(EffectiveAddress::DataDirect(_))],
+                [Operand::Ea(EffectiveAddress::Immediate(limit)), compared],
             ) = (inst.mnemonic, branch, &inst.operands[..])
             {
-                return match condition {
-                    Condition::Cc | Condition::Ge => Some(*limit),
-                    Condition::Hi | Condition::Gt => limit.checked_add(1),
-                    _ => None,
-                };
+                if is_index(compared) {
+                    return match condition {
+                        Condition::Cc | Condition::Ge => Some(*limit),
+                        Condition::Hi | Condition::Gt => limit.checked_add(1),
+                        _ => None,
+                    };
+                }
+            }
+            // The index may be scaled after the check, but not replaced
+            let scales = match inst.mnemonic {
+                Mnemonic::Lsl | Mnemonic::Asl | Mnemonic::Ext => true,
+                Mnemonic::Add => inst.operands.iter().all(is_index),
+                _ => false,
+            };
+            if !scales && written_registers(inst) & register_bit(index_reg) != 0 {
+                return None;
             }
             branch = inst.condition.filter(|_| inst.mnemonic == Mnemonic::Bcc);
         }
@@ -642,14 +731,18 @@ impl Tracer<'_> {
         let Some(start) = self.indexed_address(jump, inst, index) else {
             return BTreeSet::new();
         };
-        let count = self.index_limit(jump).unwrap_or(u32::MAX);
+        let count = self.index_limit(jump, &inst.operands[index]);
+        let count = count.unwrap_or(u32::MAX);
 
         let mut entries = BTreeSet::new();
         let mut at = start;
         let mut end = None;
         while (entries.len() as u32) < count && end.is_none_or(|end| at < end) {
-            let Found::Instruction(inst) = self.look_at(at, &BTreeMap::new()) else {
-                break;
+            let inst = match self.look_at(at, &BTreeMap::new()) {
+                Found::Instruction(inst) => inst,
+                // Another jump may use the same table
+                Found::Known if self.may_share() => self.flow.instructions[&at].clone(),
+                _ => break,
             };
             let (None, Some(target)) = self.successors(at, &inst) else {
                 break;

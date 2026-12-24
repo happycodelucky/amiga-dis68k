@@ -68,11 +68,11 @@ A listing is made in three passes:
 `trace()` in `analysis/flow.rs` follows the program instead of decoding every word. Anything it does not reach is data.
 
 - **Branches and calls are certain.** Their targets are code. Of two instructions that overlap, the one found first stays.
-- **Pointers are only a hint.** `lea`, `pea`, immediates, symbols and relocated longwords may lead to code or data. `attempt()` accepts a target only if everything reached from it decodes. Zeros, `illegal`, line-A words and text count against it.
+- **Pointers are only a hint.** `lea`, `pea`, immediates, symbols and relocated longwords may lead to code or data. `attempt()` accepts a target only if everything reached from it decodes. Zeros, `illegal`, line-A words, text and branches that leave the hunk count against it.
 - **Pointers in instructions are tried first**, then symbols, starts of hunks and pointers in data. Last comes whatever follows code that stops, which finds functions that nothing calls.
 - **No instruction starts or ends inside a relocated longword**, unless the longword is one of its operands.
 - **The program starts at the first hunk**, if that is a code hunk. Other hunk types become code only if something jumps there.
-- **Jump tables** hold word offsets from a base (`jmp base(pc,d0.w)` and similar) or `bra` instructions. A table ends at its first target, or where a `cmpi` and `bcc` before the jump limit the index.
+- **Jump tables** hold word offsets from a base (`jmp base(pc,d0.w)` and similar) or `bra` instructions. A table ends at its first target, or where a `cmpi` and `bcc` before the jump limit the index register. If nothing marks the end and the targets lead backwards, the first that leads forwards is taken for the code after the table. Jumps can share a table.
 - **Failed attempts have a budget** of 8 instructions per byte, so a crafted file cannot make the search slow.
 
 ## Naming Calls and Operands
