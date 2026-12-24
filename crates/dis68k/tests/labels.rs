@@ -325,6 +325,32 @@ fn relocated_outer_displacements_and_long_immediates() {
 }
 
 #[test]
+fn operands_after_a_register_word() {
+    // The PC is the address of the operand's own extension word
+    let words = [
+        0x4C3A, 0x1000, 0x000C, //    00 mulu.l (12,pc),d1
+        0x4C7C, 0x1002, 0, 4,      //      06 divul.l #data+4,d2:d1
+        0x4E71, //                    0E nop
+        0x4E75, 0x4E71, //            10 rts, nop
+    ];
+    let first = TestHunk {
+        relocations: &[(1, 0x0A)],
+        ..code(&words)
+    };
+    let text = lines(&[first, data(&[0; 8])]);
+    assert_eq!(
+        text[..5],
+        [
+            "mulu.l (loc_0010,pc),d1",
+            "divul.l #dat_0004,d2:d1",
+            "nop",
+            "loc_0010:",
+            "rts",
+        ]
+    );
+}
+
+#[test]
 fn pointers_in_reserved_memory() {
     // The loader relocates memory that the file does not store. One pointer
     // starts in the last stored word.
