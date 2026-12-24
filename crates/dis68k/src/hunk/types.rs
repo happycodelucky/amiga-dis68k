@@ -20,8 +20,8 @@ impl MemoryType {
     pub fn from_flags(word: u32) -> Self {
         match (word >> 30) & 0x3 {
             0 => MemoryType::Any,
-            1 => MemoryType::Fast,
-            2 => MemoryType::Chip,
+            1 => MemoryType::Chip, // bit 30, HUNKF_CHIP
+            2 => MemoryType::Fast, // bit 31, HUNKF_FAST
             _ => MemoryType::Extended(word),
         }
     }
@@ -53,6 +53,9 @@ pub enum HunkType {
     /// HUNK_RELRELOC8 (0x3EE) — 8-bit PC-relative relocations.
     RelReloc8,
     /// HUNK_DREL32 (0x3F7) — 32-bit data-relative relocations.
+    ///
+    /// In an executable this ID means HUNK_RELOC32SHORT instead: the V37
+    /// loader used it by mistake, and linkers followed.
     DReloc32,
     /// HUNK_DREL16 (0x3F8) — 16-bit data-relative relocations.
     DReloc16,
@@ -107,14 +110,19 @@ pub mod hunk_ids {
     pub const HUNK_RELOC32SHORT: u32 = 0x3FC;
     pub const HUNK_RELRELOC32: u32 = 0x3FD;
     pub const HUNK_ABSRELOC16: u32 = 0x3FE;
+
+    /// The type ID without the memory flags (bits 31-30) and advisory flag.
+    pub const ID_MASK: u32 = 0x1FFF_FFFF;
+    /// Bit 29: a loader that does not know this hunk type should skip it,
+    /// treating it like HUNK_DEBUG.
+    pub const ADVISORY_FLAG: u32 = 1 << 29;
 }
 
 impl HunkType {
     /// Parse a hunk type from a raw 32-bit word, masking off memory flags.
     /// Returns `None` for unrecognized type IDs.
     pub fn from_raw(raw: u32) -> Option<Self> {
-        // Mask off the upper 2 bits (memory type flags) and the advisory bit
-        let id = raw & 0x3FFFFFFF;
+        let id = raw & hunk_ids::ID_MASK;
         match id {
             hunk_ids::HUNK_UNIT => Some(HunkType::Unit),
             hunk_ids::HUNK_NAME => Some(HunkType::Name),
@@ -221,6 +229,50 @@ pub struct Hunk {
     pub debug_data: Option<Vec<u8>>,
 }
 
+/// Something wrong or unusual in a file that could still be parsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HunkWarning {
+    /// A block of unknown type was skipped.
+    SkippedUnknownHunk { raw: u32, offset: usize },
+    /// Relocations patch memory outside their own hunk.
+    RelocationOutOfRange {
+        hunk: usize,
+        count: usize,
+        first_offset: u32,
+    },
+    /// Relocations refer to a hunk that does not exist.
+    RelocationTargetMissing { hunk: usize, target_hunk: u32 },
+}
+
+impl std::fmt::Display for HunkWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HunkWarning::SkippedUnknownHunk { raw, offset } => {
+                write!(
+                    f,
+                    "skipped unknown hunk type 0x{raw:08X} at offset 0x{offset:X}"
+                )
+            }
+            HunkWarning::RelocationOutOfRange {
+                hunk,
+                count,
+                first_offset,
+            } => {
+                write!(
+                    f,
+                    "hunk {hunk}: {count} relocation(s) outside the hunk, first at 0x{first_offset:X}"
+                )
+            }
+            HunkWarning::RelocationTargetMissing { hunk, target_hunk } => {
+                write!(
+                    f,
+                    "hunk {hunk}: relocations refer to missing hunk {target_hunk}"
+                )
+            }
+        }
+    }
+}
+
 /// A fully parsed Amiga hunk executable.
 #[derive(Debug, Clone)]
 pub struct HunkFile {
@@ -230,6 +282,8 @@ pub struct HunkFile {
     pub first_hunk: u32,
     /// Last hunk index from the header.
     pub last_hunk: u32,
+    /// Problems that did not stop the file from being parsed.
+    pub warnings: Vec<HunkWarning>,
 }
 
 impl std::fmt::Display for MemoryType {

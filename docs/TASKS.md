@@ -44,14 +44,14 @@ These produce incorrect results today. All were reproduced except where marked *
 - [x] **T1.2 Stop guessing exec (S).** Until T4.3 exists, name an A6 call only when A6 was visibly loaded from address 4; otherwise leave it unnamed. In the fixture, `jsr (-30,a6)` at `$138` is dos `Open` but is labelled `Supervisor`.
 
 ### Hunk parser (`hunk/parser.rs`, `hunk/types.rs`)
-- [ ] **T1.3 Chip and fast are swapped (S).** Bit 30 is chip and bit 31 is fast. The fixture's chip hunk is reported as `FAST`.
-- [ ] **T1.4 `0x3F7` in executables (S).** In a load file this ID means RELOC32SHORT (a V37 quirk). We read it as 32-bit data and reject the file.
-- [ ] **T1.5 `0x3FD` in executables (S)** *(by reading)*. `HUNK_RELRELOC32` uses 16-bit fields in load files; we skip it as 32-bit. Sources disagree on whether `0x3FD` or `0x3FE` carries this name, so check `doshunks.h` first.
-- [ ] **T1.6 Missing `HUNK_END` (S).** The next CODE/DATA/BSS block must start a new hunk. Today both hunks get index 0.
-- [ ] **T1.7 Hunk names are lost (S).** `HUNK_NAME` before its hunk is dropped.
-- [ ] **T1.8 Hunk type flags and unknown IDs (S).** A debug hunk with bit 29 set aborts the parse. Treat unknown high IDs as skippable debug data, and decide on a policy for bit 29.
-- [ ] **T1.9 Size table length (S)** *(by reading)*. Read `last - first + 1` entries, not the table-size field; they differ in overlay files.
-- [ ] **T1.10 Validate relocations (S).** Offsets past the end of the hunk and nonexistent target hunks are accepted silently. Report them as warnings.
+- [x] **T1.3 Chip and fast are swapped (S).** Bit 30 is chip and bit 31 is fast. The fixture's chip hunk is reported as `FAST`.
+- [x] **T1.4 `0x3F7` in executables (S).** In a load file this ID means RELOC32SHORT (a V37 quirk). We read it as 32-bit data and reject the file.
+- [x] **T1.5 `0x3FD` in executables (S)** *(by reading)*. `HUNK_RELRELOC32` uses 16-bit fields in load files; we skip it as 32-bit. Sources disagree on whether `0x3FD` or `0x3FE` carries this name, so check `doshunks.h` first.
+- [x] **T1.6 Missing `HUNK_END` (S).** The next CODE/DATA/BSS block must start a new hunk. Today both hunks get index 0.
+- [x] **T1.7 Hunk names are lost (S).** `HUNK_NAME` before its hunk is dropped.
+- [x] **T1.8 Hunk type flags and unknown IDs (S).** A debug hunk with bit 29 set aborts the parse. Treat unknown high IDs as skippable debug data, and decide on a policy for bit 29.
+- [x] **T1.9 Size table length (S)** *(by reading)*. Read `last - first + 1` entries, not the table-size field; they differ in overlay files.
+- [x] **T1.10 Validate relocations (S).** Offsets past the end of the hunk and nonexistent target hunks are accepted silently. Report them as warnings.
 
 ### Decoder (`m68k/decode.rs`)
 - [x] **T1.11 `CHK Dx,D4` decodes as `EXT.W` (S).** The EXT mask `0xFEB8` ignores bit 8. Affects `$4980`-`$4987`.
