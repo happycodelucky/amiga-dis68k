@@ -82,8 +82,8 @@ fn main() {
         symbols: !cli.no_symbols,
     };
 
-    // Build the resolver chain: LVO tables for exec.library (default assumption
-    // is A6 = ExecBase; true library base tracking requires Phase 5 data-flow).
+    // Only exec.library calls are named, and only where A6 is known to hold
+    // ExecBase. Other libraries need base tracking (T4.3 in docs/TASKS.md).
     let resolver: Option<Box<dyn dis68k::SymbolResolver>> = if !cli.no_symbols {
         let mut composite = dis68k::CompositeResolver::new();
         composite.add(Box::new(dis68k::LvoResolver::new("exec")));

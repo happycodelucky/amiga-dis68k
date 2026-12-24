@@ -3,6 +3,7 @@ use crate::m68k::addressing::EffectiveAddress;
 use crate::m68k::decode::{decode_instruction, DecodeError};
 use crate::m68k::instruction::{Mnemonic, Operand};
 use crate::m68k::variants::CpuVariant;
+use crate::symbols::exec_base::ExecBaseTracker;
 use crate::symbols::labels::collect_branch_targets;
 use crate::symbols::resolver::{
     AutoLabelResolver, CompositeResolver, HunkSymbolResolver, SymbolResolver,
@@ -229,12 +230,15 @@ fn disassemble_code(
     resolver: Option<&dyn SymbolResolver>,
 ) {
     let mut offset = 0usize;
+    let mut a6 = ExecBaseTracker::new();
 
     while offset < data.len() {
         // Emit label if this address has one
         if let Some(res) = resolver {
             if let Some(label) = res.resolve_address(offset as u32) {
                 push_line(lines, line_num, options, format!("{label}:"));
+                // Other code can arrive here with a different A6
+                a6.reset();
             }
         }
 
@@ -248,8 +252,8 @@ fn disassemble_code(
 
                 // Build the LVO comment if applicable
                 let comment = resolver
-                    .as_ref()
-                    .and_then(|res| detect_lvo_comment(&inst.mnemonic, &inst.operands, *res));
+                    .filter(|_| a6.a6_is_exec())
+                    .and_then(|res| detect_lvo_comment(&inst.mnemonic, &inst.operands, res));
 
                 let mut text = format_code_line(
                     offset as u32,
@@ -264,6 +268,7 @@ fn disassemble_code(
                 }
 
                 push_line(lines, line_num, options, text);
+                a6.step(&inst);
                 offset += inst.size_bytes as usize;
             }
             Err(DecodeError::UnexpectedEof { .. }) => {
@@ -283,6 +288,7 @@ fn disassemble_code(
                 break;
             }
             Err(_) => {
+                a6.reset();
                 // Unknown opcode — emit dc.w and advance 2 bytes
                 if offset + 1 < data.len() {
                     let w = u16::from_be_bytes([data[offset], data[offset + 1]]);
