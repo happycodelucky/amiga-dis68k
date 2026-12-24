@@ -9,7 +9,7 @@ Audited 2026-12-23 at commit `dd4cfec`. M1 and most of M0 were finished the same
 | Area | State | Evidence |
 |---|---|---|
 | 68000 decoding | Good | All 65,536 opcodes agree with a separate legality table, and decoded text agrees with GNU `objdump` |
-| 68010/68020 | Partial | What is decoded agrees with the table and with GNU `objdump`; missing instructions are in M3 |
+| 68010/68020 | Integer set complete | Legality, mnemonic and length match the table for all 65,536 first words; compared with GNU `objdump` |
 | 68030 and later, FPU | After 1.0 | Accepted by `--cpu`, but decoded as a 68020 |
 | Hunk parsing | Good for executables | Object files and overlays are after 1.0 |
 | OS call names | Correct but limited | Exec only, and only where A6 was visibly loaded: 101 of 157 calls in the 83 KB fixture |
@@ -77,14 +77,14 @@ These produce incorrect results today. All were reproduced except where marked *
 
 ## M3: Complete 68010-68020 integer support
 
-Mnemonics exist in `instruction.rs` for several of these but nothing decodes them. An undecoded instruction also makes its extension words print as code.
+An undecoded instruction also makes its extension words print as code, so these gaps caused damage beyond the instruction itself. Every form was compared with GNU `objdump`. Encodings with reserved bits set, and `MOVEC` with a control register that the 68020 does not have, print as data.
 
-- [ ] **T3.1 `MULU.L`, `MULS.L`, `DIVU.L`, `DIVS.L`, `DIVUL`, `DIVSL` (M).** Highest value: compilers targeting the 68020 emit these often.
-- [ ] **T3.2 68010 set (M).** `MOVEC` (with control register names), `MOVES`, `RTD`, `MOVE` from CCR, `BKPT` (currently printed as `pea a1`).
-- [ ] **T3.3 `CHK.L`, `CHK2`, `CMP2`, `CAS2` (M).** `CHK.L` currently prints as `clr.b`.
-- [ ] **T3.4 `CALLM`, `RTM` (S).** 68020 only.
-- [ ] **T3.5 `TRAPcc` size suffix (S).** The word and long forms print identically.
-- [ ] **T3.6 Fill in `cpu_required` (S).** It is often wrong for 68020 addressing modes.
+- [x] **T3.1 `MULU.L`, `MULS.L`, `DIVU.L`, `DIVS.L`, `DIVUL`, `DIVSL` (M).** Highest value: compilers targeting the 68020 emit these often.
+- [x] **T3.2 68010 set (M).** `MOVEC` (with control register names), `MOVES`, `RTD`, `MOVE` from CCR, `BKPT` (currently printed as `pea a1`).
+- [x] **T3.3 `CHK.L`, `CHK2`, `CMP2`, `CAS2` (M).** `CHK.L` currently prints as `clr.b`.
+- [x] **T3.4 `CALLM`, `RTM` (S).** 68020 only.
+- [x] **T3.5 `TRAPcc` size suffix (S).** The word and long forms print identically.
+- [x] **T3.6 Fill in `cpu_required` (S).** It is often wrong for 68020 addressing modes.
 
 ## M4: Analysis
 
@@ -106,7 +106,7 @@ Mnemonics exist in `instruction.rs` for several of these but nothing decodes the
 ## After 1.0
 
 - [ ] FPU (68881/68882, 68040, 68060).
-- [ ] Per-CPU availability. `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM` (68020 only), `MOVEP` on the 68060 and others. Use a set of supported CPUs.
+- [ ] Per-CPU availability. `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM` and `RTM` (68020 only, checked as a special case), `MOVEP` on the 68060 and others. Use a set of supported CPUs.
 - [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, `LPSTOP`, and the 68060's `HALT` and `PULSE`.
 - [ ] Object files and libraries (`HUNK_UNIT`, `HUNK_LIB`, `HUNK_INDEX`) with `HUNK_EXT` parsed.
 - [ ] Overlay executables, which currently stop at the overlay hunk.

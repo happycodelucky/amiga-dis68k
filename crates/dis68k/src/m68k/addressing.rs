@@ -151,6 +151,14 @@ impl EffectiveAddress {
             | EffectiveAddress::PcMemoryIndirectPost { .. }
             | EffectiveAddress::PcMemoryIndirectPre { .. } => CpuVariant::M68020,
 
+            // Scaled indexing; earlier CPUs ignore the scale
+            EffectiveAddress::AddressIndex { scale, .. }
+            | EffectiveAddress::PcIndex { scale, .. }
+                if *scale > 1 =>
+            {
+                CpuVariant::M68020
+            }
+
             // All other modes are 68000
             _ => CpuVariant::M68000,
         }

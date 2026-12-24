@@ -15,7 +15,7 @@ A Rust-based disassembler for Commodore Amiga 68k executable files (hunk format)
 
 - Parses the Amiga Hunk executable format (HUNK_CODE, HUNK_DATA, HUNK_BSS, HUNK_RELOC32, HUNK_SYMBOL, HUNK_DEBUG, and more)
 - Decodes all core MC68000 instructions across all 14 addressing modes
-- 68020+ support: extended addressing modes, bit field operations, conditional traps, long branches
+- 68010 and 68020 support: the full integer instruction set, including extended addressing modes, bit fields, long multiply and divide, and `MOVEC`
 - Motorola assembly syntax output with configurable formatting
 - Line numbers, address column, hex byte dumps
 - Labels for branches, PC-relative operands and relocated addresses, across hunks
@@ -189,10 +189,10 @@ for line in &listing {
 | 2. 68000 Decoder | Done | All core MC68000 instructions, 14 addressing modes |
 | 2b. Formatter/Listing | Done | Motorola syntax, listing with addresses/hex/line numbers |
 | 3. Symbol Resolution | Partial | Labels and relocations done. Only exec calls are named |
-| 4. 68020 Extensions | In Progress | Extended addressing, bit fields, CAS, PACK/UNPK. Long multiply/divide, MOVEC and others are missing |
+| 4. 68010 and 68020 | Done | Every integer instruction and addressing mode |
 | 5. Advanced Analysis | Planned | Library base tracking, function detection, cross-refs |
 
-`--cpu 68030`, `68040` and `68060` are accepted but decode the same instructions as `68020`. FPU, MMU and cache instructions are printed as `dc.w`. Support for anything above the 68020 is planned for after 1.0.
+`--cpu 68030`, `68040` and `68060` are accepted but decode the same instructions as `68020`, without `CALLM` and `RTM`. FPU, MMU and cache instructions are printed as `dc.w`. Support for anything above the 68020 is planned for after 1.0.
 
 See [docs/TASKS.md](docs/TASKS.md) for the detailed plan and known gaps.
 

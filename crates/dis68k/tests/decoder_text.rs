@@ -90,3 +90,84 @@ fn empty_register_list_is_still_an_operand() {
     assert_eq!(text(&[0x4CD2, 0x0000], cpu), "movem.l (a2),#0");
     assert_eq!(text(&[0x48A7, 0x0000], cpu), "movem.w #0,-(sp)");
 }
+
+#[test]
+fn long_multiply_and_divide() {
+    let cpu = CpuVariant::M68020;
+    // Extension: low register, signed ($0800), 64-bit ($0400), high register
+    assert_eq!(text(&[0x4C00, 0x1000], cpu), "mulu.l d0,d1");
+    assert_eq!(text(&[0x4C10, 0x1800], cpu), "muls.l (a0),d1");
+    assert_eq!(text(&[0x4C00, 0x1402], cpu), "mulu.l d0,d2:d1");
+    assert_eq!(text(&[0x4C00, 0x1C02], cpu), "muls.l d0,d2:d1");
+    assert_eq!(text(&[0x4C40, 0x1001], cpu), "divu.l d0,d1");
+    assert_eq!(text(&[0x4C40, 0x1801], cpu), "divs.l d0,d1");
+    assert_eq!(text(&[0x4C40, 0x1002], cpu), "divul.l d0,d2:d1");
+    assert_eq!(text(&[0x4C40, 0x1802], cpu), "divsl.l d0,d2:d1");
+    assert_eq!(text(&[0x4C40, 0x1402], cpu), "divu.l d0,d2:d1");
+    assert_eq!(text(&[0x4C40, 0x1C02], cpu), "divs.l d0,d2:d1");
+    // The CPU ignores the high register of a 32-bit product
+    assert_eq!(text(&[0x4C00, 0x1002], cpu), "mulu.l d0,d1");
+    // The operand follows the extension word
+    let words = [0x4C3C, 0x1000, 0x0001, 0x0002];
+    assert_eq!(text(&words, cpu), "mulu.l #$00010002,d1");
+}
+
+#[test]
+fn instructions_added_by_the_68010() {
+    let cpu = CpuVariant::M68010;
+    assert_eq!(text(&[0x4E7A, 0x8801], cpu), "movec.l vbr,a0");
+    assert_eq!(text(&[0x4E7B, 0x1000], cpu), "movec.l d1,sfc");
+    assert_eq!(text(&[0x0E10, 0x9000], cpu), "moves.b (a0),a1");
+    assert_eq!(text(&[0x0E98, 0x1800], cpu), "moves.l d1,(a0)+");
+    assert_eq!(text(&[0x4E74, 0x0008], cpu), "rtd #$08");
+    assert_eq!(text(&[0x42C1], cpu), "move.w ccr,d1");
+    assert_eq!(text(&[0x4849], cpu), "bkpt #1");
+}
+
+#[test]
+fn bounds_checks_and_double_swap() {
+    let cpu = CpuVariant::M68020;
+    assert_eq!(text(&[0x4301], cpu), "chk.l d1,d1");
+    assert_eq!(text(&[0x02D0, 0x1800], cpu), "chk2.w (a0),d1");
+    assert_eq!(text(&[0x04D0, 0xF000], cpu), "cmp2.l (a0),sp");
+    assert_eq!(
+        text(&[0x0CFC, 0x8081, 0x10C4], cpu),
+        "cas2.w d1:d4,d2:d3,(a0):(d1)"
+    );
+    assert_eq!(
+        text(&[0x0EFC, 0x8081, 0x90C4], cpu),
+        "cas2.l d1:d4,d2:d3,(a0):(a1)"
+    );
+}
+
+#[test]
+fn module_calls_exist_only_on_the_68020() {
+    let cpu = CpuVariant::M68020;
+    assert_eq!(text(&[0x06D0, 0x0008], cpu), "callm #$08,(a0)");
+    assert_eq!(text(&[0x06C9], cpu), "rtm a1");
+    assert_eq!(text(&[0x06C9], CpuVariant::M68030), "dc.w $06C9");
+}
+
+#[test]
+fn conditional_traps_show_their_size() {
+    let cpu = CpuVariant::M68020;
+    assert_eq!(text(&[0x57FC], cpu), "trapeq ");
+    assert_eq!(text(&[0x57FA, 0x0001], cpu), "trapeq.w #$01");
+    assert_eq!(text(&[0x57FB, 0x0000, 0x0001], cpu), "trapeq.l #$01");
+}
+
+#[test]
+fn reserved_bits_make_new_instructions_data() {
+    let data = |words: &[u16]| {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+        let inst = decode_instruction(&bytes, 0, 0, CpuVariant::M68020).unwrap();
+        assert_eq!(inst.size_bytes, 2, "{words:04X?}");
+        format_instruction(&inst, &FormatOptions::default()).mnemonic
+    };
+    assert_eq!(data(&[0x4C00, 0x9000]), "dc.w"); // multiply, bit 15
+    assert_eq!(data(&[0x4E7A, 0x0003]), "dc.w"); // unknown control register
+    assert_eq!(data(&[0x0E10, 0x0001]), "dc.w"); // moves
+    assert_eq!(data(&[0x00D0, 0x0001]), "dc.w"); // cmp2
+    assert_eq!(data(&[0x0CFC, 0x0000, 0x0008]), "dc.w"); // cas2
+    assert_eq!(data(&[0x06D0, 0x0100]), "dc.w"); // callm
+}
