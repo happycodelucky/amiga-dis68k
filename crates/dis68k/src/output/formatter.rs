@@ -225,6 +225,10 @@ fn format_operands(inst: &Instruction, opts: &FormatOptions) -> String {
 
 fn format_operand(op: &Operand, inst: &Instruction, _opts: &FormatOptions) -> String {
     match op {
+        // Data directives take a plain value, not an immediate
+        Operand::Ea(EffectiveAddress::Immediate(val)) if inst.mnemonic == Mnemonic::Dc => {
+            format!("${val:04X}")
+        }
         Operand::Ea(ea) => format_ea(ea),
         Operand::RegisterList(mask) => format_register_list(*mask, inst),
         Operand::QuickImmediate(n) => format!("#{n}"),
@@ -347,139 +351,95 @@ fn format_ea(ea: &EffectiveAddress) -> String {
         // ─── 68020+ Extended Addressing Modes ────────────────────────────────
         EffectiveAddress::AddressBaseDisplacement {
             reg,
+            base_suppressed,
             base_disp,
             index_reg,
             index_size,
             scale,
         } => {
-            let base = if *reg == 7 {
-                "sp".to_string()
-            } else {
-                format!("a{reg}")
-            };
-            match (index_reg, index_size) {
-                (Some(idx), Some(sz)) => {
-                    let idx_str = idx.to_string();
-                    let sz_str = sz.suffix();
-                    if *scale > 1 {
-                        format!("({base_disp},{base},{idx_str}{sz_str}*{scale})")
-                    } else {
-                        format!("({base_disp},{base},{idx_str}{sz_str})")
-                    }
-                }
-                _ => format!("({base_disp},{base})"),
-            }
+            let base = format_an_base(*reg, *base_suppressed);
+            let index = format_index_opt(index_reg, index_size, scale);
+            format!("({base_disp},{base}{index})")
         }
-
         EffectiveAddress::AddressMemoryIndirectPost {
             reg,
+            base_suppressed,
             base_disp,
             outer_disp,
             index_reg,
             index_size,
             scale,
         } => {
-            let base_str = match reg {
-                Some(r) if *r == 7 => "sp",
-                Some(r) => {
-                    return format!(
-                        "([{base_disp},a{r}]{},{})",
-                        format_index_opt(index_reg, index_size, scale),
-                        outer_disp
-                    )
-                }
-                None => {
-                    return format!(
-                        "([{base_disp}]{},{})",
-                        format_index_opt(index_reg, index_size, scale),
-                        outer_disp
-                    )
-                }
-            };
-            format!(
-                "([{base_disp},{base_str}]{},{})",
-                format_index_opt(index_reg, index_size, scale),
-                outer_disp
-            )
+            let base = format_an_base(*reg, *base_suppressed);
+            let index = format_index_opt(index_reg, index_size, scale);
+            format!("([{base_disp},{base}]{index},{outer_disp})")
         }
-
         EffectiveAddress::AddressMemoryIndirectPre {
             reg,
+            base_suppressed,
             base_disp,
             outer_disp,
             index_reg,
             index_size,
             scale,
         } => {
-            let base_str = match reg {
-                Some(r) if *r == 7 => "sp",
-                Some(r) => {
-                    return format!(
-                        "([{base_disp},a{r}{}],{})",
-                        format_index_opt(index_reg, index_size, scale),
-                        outer_disp
-                    )
-                }
-                None => {
-                    return format!(
-                        "([{base_disp}{}],{})",
-                        format_index_opt(index_reg, index_size, scale),
-                        outer_disp
-                    )
-                }
-            };
-            format!(
-                "([{base_disp},{base_str}{}],{})",
-                format_index_opt(index_reg, index_size, scale),
-                outer_disp
-            )
+            let base = format_an_base(*reg, *base_suppressed);
+            let index = format_index_opt(index_reg, index_size, scale);
+            format!("([{base_disp},{base}{index}],{outer_disp})")
         }
-
         EffectiveAddress::PcBaseDisplacement {
+            base_suppressed,
             base_disp,
             index_reg,
             index_size,
             scale,
-        } => match (index_reg, index_size) {
-            (Some(idx), Some(sz)) => {
-                let idx_str = idx.to_string();
-                let sz_str = sz.suffix();
-                if *scale > 1 {
-                    format!("({base_disp},pc,{idx_str}{sz_str}*{scale})")
-                } else {
-                    format!("({base_disp},pc,{idx_str}{sz_str})")
-                }
-            }
-            _ => format!("({base_disp},pc)"),
-        },
-
+        } => {
+            let base = format_pc_base(*base_suppressed);
+            let index = format_index_opt(index_reg, index_size, scale);
+            format!("({base_disp},{base}{index})")
+        }
         EffectiveAddress::PcMemoryIndirectPost {
+            base_suppressed,
             base_disp,
             outer_disp,
             index_reg,
             index_size,
             scale,
         } => {
-            format!(
-                "([{base_disp},pc]{},{})",
-                format_index_opt(index_reg, index_size, scale),
-                outer_disp
-            )
+            let base = format_pc_base(*base_suppressed);
+            let index = format_index_opt(index_reg, index_size, scale);
+            format!("([{base_disp},{base}]{index},{outer_disp})")
         }
-
         EffectiveAddress::PcMemoryIndirectPre {
+            base_suppressed,
             base_disp,
             outer_disp,
             index_reg,
             index_size,
             scale,
         } => {
-            format!(
-                "([{base_disp},pc{}],{})",
-                format_index_opt(index_reg, index_size, scale),
-                outer_disp
-            )
+            let base = format_pc_base(*base_suppressed);
+            let index = format_index_opt(index_reg, index_size, scale);
+            format!("([{base_disp},{base}{index}],{outer_disp})")
         }
+    }
+}
+
+/// Name an address base register, using `zaN` when it is suppressed.
+fn format_an_base(reg: u8, suppressed: bool) -> String {
+    match (reg, suppressed) {
+        (_, true) => format!("za{reg}"),
+        (7, false) => "sp".to_string(),
+        (_, false) => format!("a{reg}"),
+    }
+}
+
+/// Name the PC as a base, using `zpc` when it is suppressed.
+fn format_pc_base(suppressed: bool) -> &'static str {
+    if suppressed {
+        "zpc"
+    } else {
+        "pc"
     }
 }
 

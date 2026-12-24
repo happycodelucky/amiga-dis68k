@@ -28,11 +28,11 @@ Sizes: S is under about 50 lines, M is one module, L spans several modules.
 
 Do this first. The LVO errors survived because the table and its tests came from the same wrong document.
 
-- [ ] **T0.1 Opcode legality sweep (M).** Add a test that checks all 65,536 first words against an independent legality table (mask, match, allowed EA classes). *Done when:* it runs in `cargo test`, with today's failures listed as known and the list shrinking to zero in M1.
+- [x] **T0.1 Opcode legality sweep (M).** Add a test that checks all 65,536 first words against an independent legality table (mask, match, allowed EA classes). *Done when:* it runs in `cargo test`, with today's failures listed as known and the list shrinking to zero in M1.
 - [ ] **T0.2 Snapshot tests (S).** Nothing in the test suite reads `tests/fixtures/`. Add full-listing snapshots for the fixtures and for small hand-built hunk files.
 - [ ] **T0.3 External cross-check (M).** Compare decoded text and length with an independent tool (vasm, Musashi or Capstone) for each CPU. Needs a tool installed; keep it optional locally and run it in CI.
 - [ ] **T0.4 Replace the fixtures (S).** `test_startup.exe` is malformed: its code size includes the `HUNK_END` word, so the listing ends with a bogus `ori.b #$F2,d0`. `test_multi_hunk.exe` is DMS, a third-party 1989-93 program; confirm it may be redistributed or replace it with a program built from our own source.
-- [ ] **T0.5 CI (S).** Add clippy with warnings denied (11 library warnings today), `cargo fmt --check`, and a `wasm32-unknown-unknown` build of the library.
+- [x] **T0.5 CI (S).** Add clippy with warnings denied (11 library warnings today), `cargo fmt --check`, and a `wasm32-unknown-unknown` build of the library.
 - [ ] **T0.6 Correct the docs (S).** `CLAUDE.md` says 39 tests and "Phase 3 not started"; `README.md` says 102 tests and its library example no longer compiles (`generate_listing` takes three arguments); `IMPLEMENTATION_NOTES.md` lists finished work as missing. Point `CLAUDE.md` here.
 
 ## M1: Fix wrong output
@@ -54,18 +54,18 @@ These produce incorrect results today. All were reproduced except where marked *
 - [ ] **T1.10 Validate relocations (S).** Offsets past the end of the hunk and nonexistent target hunks are accepted silently. Report them as warnings.
 
 ### Decoder (`m68k/decode.rs`)
-- [ ] **T1.11 `CHK Dx,D4` decodes as `EXT.W` (S).** The EXT mask `0xFEB8` ignores bit 8. Affects `$4980`-`$4987`.
-- [ ] **T1.12 Check addressing modes (M).** Give each instruction its allowed EA classes and reject the rest. Removes the 4,249 false instructions, such as `lea d0,a0` and `clr.l a0`. Some modes (`tst` on An, PC-relative or immediate; `cmpi` on PC-relative) become legal on the 68020.
-- [ ] **T1.13 `dc.w` swallows bytes (S).** For 168 opcodes (illegal `move.b <ea>,An`) the extension words are consumed but only the first word is printed, so bytes vanish. Rewind before emitting `dc.w`.
-- [ ] **T1.14 `CAS` registers and sizes (S).** The compare register is read from the wrong bits: `cas.l d1,d2,(a0)` prints `d0,d2`. `CAS.B` and `CAS.W` are not recognised, and `MOVES.L` is decoded as `CAS.W`.
-- [ ] **T1.15 Suppressed base registers (S).** Full-format addressing prints `a0` or `pc` when the base is suppressed. Print `za0`/`zpc` or omit the base.
-- [ ] **T1.16 68000 scale bits (S)** *(by reading)*. In 68000/68010 mode the scale field is still printed as `*2`, `*4` or `*8`.
+- [x] **T1.11 `CHK Dx,D4` decodes as `EXT.W` (S).** The EXT mask `0xFEB8` ignores bit 8. Affects `$4980`-`$4987`.
+- [x] **T1.12 Check addressing modes (M).** Give each instruction its allowed EA classes and reject the rest. Removes the 4,249 false instructions, such as `lea d0,a0` and `clr.l a0`. Some modes (`tst` on An, PC-relative or immediate; `cmpi` on PC-relative) become legal on the 68020.
+- [x] **T1.13 `dc.w` swallows bytes (S).** For 168 opcodes (illegal `move.b <ea>,An`) the extension words are consumed but only the first word is printed, so bytes vanish. Rewind before emitting `dc.w`.
+- [x] **T1.14 `CAS` registers and sizes (S).** The compare register is read from the wrong bits: `cas.l d1,d2,(a0)` prints `d0,d2`. `CAS.B` and `CAS.W` are not recognised, and `MOVES.L` is decoded as `CAS.W`.
+- [x] **T1.15 Suppressed base registers (S).** Full-format addressing prints `a0` or `pc` when the base is suppressed. Print `za0`/`zpc` or omit the base.
+- [x] **T1.16 68000 scale bits (S)** *(by reading)*. In 68000/68010 mode the scale field is still printed as `*2`, `*4` or `*8`.
 
 ### Output (`output/`)
 - [ ] **T1.17 Data bytes dropped after strings (S).** The byte after an odd-length string is skipped even when it is not zero.
-- [ ] **T1.18 Invalid `dc.w #$F200` (S).** Data directives must not carry `#`.
-- [ ] **T1.19 Bit field width 32 prints as 0 (S).** `bftst d0{0:0}` should be `{0:32}`.
-- [ ] **T1.20 `PACK`/`UNPK` adjustment (S).** `$FFF0` prints as `$FFFFFFF0`.
+- [x] **T1.18 Invalid `dc.w #$F200` (S).** Data directives must not carry `#`.
+- [x] **T1.19 Bit field width 32 prints as 0 (S).** `bftst d0{0:0}` should be `{0:32}`.
+- [x] **T1.20 `PACK`/`UNPK` adjustment (S).** `$FFF0` prints as `$FFFFFFF0`.
 - [ ] **T1.21 Broken pipe panic (S).** `dis68k file | head` panics. Write through a locked handle and exit quietly on `BrokenPipe`.
 
 ## M2: Labels, relocations and cross-references

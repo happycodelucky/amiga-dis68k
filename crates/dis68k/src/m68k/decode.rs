@@ -1,4 +1,4 @@
-use super::addressing::{EffectiveAddress, IndexRegister};
+use super::addressing::{EaClass, EffectiveAddress, IndexRegister};
 use super::instruction::*;
 use super::variants::CpuVariant;
 
@@ -102,12 +102,23 @@ impl<'a> DecodeCtx<'a> {
     /// The 68k encodes EA as mode(3 bits) + register(3 bits). For most
     /// instructions, these come from bits 5-3 (mode) and 2-0 (register)
     /// of the opcode word. Extension words follow as needed.
+    ///
+    /// `allowed` lists the modes this instruction accepts. Anything else is
+    /// rejected before extension words are read.
     fn decode_ea(
         &mut self,
         mode: u8,
         reg: u8,
         size: Size,
+        allowed: EaClass,
     ) -> Result<EffectiveAddress, DecodeError> {
+        if !allowed.contains(mode, reg) {
+            return Err(DecodeError::InvalidEa {
+                address: self.address(),
+                mode,
+                reg,
+            });
+        }
         match mode {
             0 => Ok(EffectiveAddress::DataDirect(reg)),
             1 => Ok(EffectiveAddress::AddressDirect(reg)),
@@ -184,7 +195,7 @@ impl<'a> DecodeCtx<'a> {
             });
         }
 
-        self.decode_full_extension(Some(base_reg), ext, false)
+        self.decode_full_extension(Some(base_reg), ext)
     }
 
     fn decode_index_ea_pc(&mut self, ext: u16) -> Result<EffectiveAddress, DecodeError> {
@@ -203,7 +214,7 @@ impl<'a> DecodeCtx<'a> {
             });
         }
 
-        self.decode_full_extension(None, ext, true)
+        self.decode_full_extension(None, ext)
     }
 
     /// Decode 68000 brief extension word format.
@@ -221,7 +232,12 @@ impl<'a> DecodeCtx<'a> {
         } else {
             Size::Word
         };
-        let scale = ((ext >> 9) & 0x3) as u8;
+        // The 68000 and 68010 have no scaled indexing and ignore these bits
+        let scale = if cpu_supports(self, CpuVariant::M68020) {
+            1 << ((ext >> 9) & 0x3)
+        } else {
+            1
+        };
         let disp = (ext & 0xFF) as i8;
         let index_reg = if index_is_addr {
             IndexRegister::Address(index_reg_num)
@@ -233,7 +249,7 @@ impl<'a> DecodeCtx<'a> {
             EffectiveAddress::PcIndex {
                 index_reg,
                 index_size,
-                scale: 1 << scale,
+                scale,
                 displacement: disp,
             }
         } else {
@@ -241,7 +257,7 @@ impl<'a> DecodeCtx<'a> {
                 reg: base_reg.unwrap(),
                 index_reg,
                 index_size,
-                scale: 1 << scale,
+                scale,
                 displacement: disp,
             }
         })
@@ -253,218 +269,112 @@ impl<'a> DecodeCtx<'a> {
         &mut self,
         base_reg: Option<u8>,
         ext: u16,
-        is_pc_relative: bool,
     ) -> Result<EffectiveAddress, DecodeError> {
-        // Parse extension word fields
-        let bs = (ext & 0x0080) != 0; // Base register suppress
-        let is = (ext & 0x0040) != 0; // Index suppress
+        let base_suppressed = (ext & 0x0080) != 0;
+        let index_suppressed = (ext & 0x0040) != 0;
         let bd_size = (ext >> 4) & 0x3; // Base displacement size
-        let i_is = ext & 0x7; // Index/Indirect selection
+        let i_is = ext & 0x7; // Index/indirect selection
 
-        // Read base displacement (if not suppressed)
-        let base_disp = match bd_size {
-            0 => 0, // Reserved (treat as 0)
-            1 => 0, // Null displacement
-            2 => {
-                // Word displacement
-                let word = self.read_u16()? as i16;
-                word as i32
-            }
-            3 => {
-                // Long displacement
-                self.read_u32()? as i32
-            }
-            _ => unreachable!(),
-        };
+        // Encodings the manual marks as reserved: bit 3 set, base displacement
+        // size 0, I/IS 4, and post-indexing without an index register.
+        if (ext & 0x0008) != 0 || bd_size == 0 || i_is == 4 || (index_suppressed && i_is > 4) {
+            return Err(DecodeError::InvalidEa {
+                address: self.address(),
+                mode: if base_reg.is_some() { 6 } else { 7 },
+                reg: base_reg.unwrap_or(3),
+            });
+        }
 
-        // Parse index register (if not suppressed)
+        let base_disp = self.read_sized_displacement(bd_size)?;
+
         let index_reg_num = ((ext >> 12) & 0x7) as u8;
-        let index_is_addr = (ext & 0x8000) != 0;
-        let index_size = if (ext & 0x0800) != 0 {
-            Size::Long
+        let (index_reg, index_size) = if index_suppressed {
+            (None, None)
         } else {
-            Size::Word
-        };
-        let scale = ((ext >> 9) & 0x3) as u8;
-
-        let index_reg = if is {
-            None
-        } else {
-            Some(if index_is_addr {
+            let index = if (ext & 0x8000) != 0 {
                 IndexRegister::Address(index_reg_num)
             } else {
                 IndexRegister::Data(index_reg_num)
-            })
+            };
+            let size = if (ext & 0x0800) != 0 {
+                Size::Long
+            } else {
+                Size::Word
+            };
+            (Some(index), Some(size))
         };
+        let scale = 1 << ((ext >> 9) & 0x3);
 
-        let index_size_opt = if is { None } else { Some(index_size) };
-        let scale_val = 1 << scale;
+        if i_is == 0 {
+            // No memory indirection
+            return Ok(match base_reg {
+                Some(reg) => EffectiveAddress::AddressBaseDisplacement {
+                    reg,
+                    base_suppressed,
+                    base_disp,
+                    index_reg,
+                    index_size,
+                    scale,
+                },
+                None => EffectiveAddress::PcBaseDisplacement {
+                    base_suppressed,
+                    base_disp,
+                    index_reg,
+                    index_size,
+                    scale,
+                },
+            });
+        }
 
-        // Decode indirect/index selection
-        match i_is {
-            0 => {
-                // No memory indirect, index as part of intermediate address
-                if is_pc_relative {
-                    Ok(EffectiveAddress::PcBaseDisplacement {
-                        base_disp,
-                        index_reg,
-                        index_size: index_size_opt,
-                        scale: scale_val,
-                    })
-                } else {
-                    Ok(EffectiveAddress::AddressBaseDisplacement {
-                        reg: if bs { 0 } else { base_reg.unwrap() }, // Use reg 0 if suppressed
-                        base_disp,
-                        index_reg,
-                        index_size: index_size_opt,
-                        scale: scale_val,
-                    })
-                }
-            }
-            1 | 5 => {
-                // Memory indirect with null outer displacement
-                let preindexed = (i_is & 0x4) == 0;
-                let outer_disp = 0;
+        // Memory indirect. The low two bits size the outer displacement the
+        // same way bd_size does; bit 2 selects post-indexing.
+        let outer_disp = self.read_sized_displacement(i_is & 0x3)?;
+        let postindexed = (i_is & 0x4) != 0;
 
-                if preindexed {
-                    if is_pc_relative {
-                        Ok(EffectiveAddress::PcMemoryIndirectPre {
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    } else {
-                        Ok(EffectiveAddress::AddressMemoryIndirectPre {
-                            reg: if bs { None } else { base_reg },
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    }
-                } else {
-                    if is_pc_relative {
-                        Ok(EffectiveAddress::PcMemoryIndirectPost {
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    } else {
-                        Ok(EffectiveAddress::AddressMemoryIndirectPost {
-                            reg: if bs { None } else { base_reg },
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    }
-                }
-            }
-            2 | 6 => {
-                // Memory indirect with word outer displacement
-                let preindexed = (i_is & 0x4) == 0;
-                let outer_disp = self.read_u16()? as i16 as i32;
+        Ok(match (base_reg, postindexed) {
+            (Some(reg), true) => EffectiveAddress::AddressMemoryIndirectPost {
+                reg,
+                base_suppressed,
+                base_disp,
+                outer_disp,
+                index_reg,
+                index_size,
+                scale,
+            },
+            (Some(reg), false) => EffectiveAddress::AddressMemoryIndirectPre {
+                reg,
+                base_suppressed,
+                base_disp,
+                outer_disp,
+                index_reg,
+                index_size,
+                scale,
+            },
+            (None, true) => EffectiveAddress::PcMemoryIndirectPost {
+                base_suppressed,
+                base_disp,
+                outer_disp,
+                index_reg,
+                index_size,
+                scale,
+            },
+            (None, false) => EffectiveAddress::PcMemoryIndirectPre {
+                base_suppressed,
+                base_disp,
+                outer_disp,
+                index_reg,
+                index_size,
+                scale,
+            },
+        })
+    }
 
-                if preindexed {
-                    if is_pc_relative {
-                        Ok(EffectiveAddress::PcMemoryIndirectPre {
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    } else {
-                        Ok(EffectiveAddress::AddressMemoryIndirectPre {
-                            reg: if bs { None } else { base_reg },
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    }
-                } else {
-                    if is_pc_relative {
-                        Ok(EffectiveAddress::PcMemoryIndirectPost {
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    } else {
-                        Ok(EffectiveAddress::AddressMemoryIndirectPost {
-                            reg: if bs { None } else { base_reg },
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    }
-                }
-            }
-            3 | 7 => {
-                // Memory indirect with long outer displacement
-                let preindexed = (i_is & 0x4) == 0;
-                let outer_disp = self.read_u32()? as i32;
-
-                if preindexed {
-                    if is_pc_relative {
-                        Ok(EffectiveAddress::PcMemoryIndirectPre {
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    } else {
-                        Ok(EffectiveAddress::AddressMemoryIndirectPre {
-                            reg: if bs { None } else { base_reg },
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    }
-                } else {
-                    if is_pc_relative {
-                        Ok(EffectiveAddress::PcMemoryIndirectPost {
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    } else {
-                        Ok(EffectiveAddress::AddressMemoryIndirectPost {
-                            reg: if bs { None } else { base_reg },
-                            base_disp,
-                            outer_disp,
-                            index_reg,
-                            index_size: index_size_opt,
-                            scale: scale_val,
-                        })
-                    }
-                }
-            }
-            4 => {
-                // Reserved
-                Err(DecodeError::InvalidEa {
-                    address: self.address(),
-                    mode: if is_pc_relative { 7 } else { 6 },
-                    reg: base_reg.unwrap_or(3),
-                })
-            }
-            _ => unreachable!(),
+    /// Read a displacement whose size code is 1 = null, 2 = word, 3 = long.
+    fn read_sized_displacement(&mut self, size_code: u16) -> Result<i32, DecodeError> {
+        match size_code {
+            2 => Ok(self.read_u16()? as i16 as i32),
+            3 => Ok(self.read_u32()? as i32),
+            _ => Ok(0),
         }
     }
 
@@ -525,13 +435,7 @@ pub fn decode_instruction(
         0xC => decode_group_c(&mut ctx, opcode),
         0xD => decode_group_d(&mut ctx, opcode),
         0xE => decode_group_e(&mut ctx, opcode),
-        0xF => Ok(ctx.make_inst(
-            Mnemonic::Dc,
-            Some(Size::Word),
-            None,
-            vec![Operand::Ea(EffectiveAddress::Immediate(opcode as u32))],
-            CpuVariant::M68000,
-        )),
+        0xF => Ok(make_dc_word(&ctx, opcode)),
         _ => unreachable!(),
     }
 }
@@ -561,6 +465,11 @@ fn decode_group0(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         return decode_movep(ctx, opcode);
     }
 
+    // CAS shares its prefix with the immediate ops but has size bits 11
+    if (opcode & 0x08C0) == 0x08C0 && (opcode & 0x0600) != 0 {
+        return decode_cas(ctx, opcode);
+    }
+
     // Static bit ops or immediate ops based on bits 11-9
     let sub = ((opcode >> 9) & 0x7) as u8;
     match sub {
@@ -571,7 +480,6 @@ fn decode_group0(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         0b100 => decode_bit_static(ctx, opcode),
         0b101 => decode_eori(ctx, opcode),
         0b110 => decode_cmpi(ctx, opcode),
-        0b111 => decode_cas_chk2_cmp2(ctx, opcode),
         _ => Ok(make_dc_word(ctx, opcode)),
     }
 }
@@ -611,7 +519,7 @@ fn decode_ori(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Decod
     }
 
     let imm = read_immediate(ctx, size)?;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let ea = ctx.decode_ea(mode, reg, size, EaClass::DATA_ALTERABLE)?;
     Ok(ctx.make_inst(
         Mnemonic::Ori,
         Some(size),
@@ -657,7 +565,7 @@ fn decode_andi(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Deco
     }
 
     let imm = read_immediate(ctx, size)?;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let ea = ctx.decode_ea(mode, reg, size, EaClass::DATA_ALTERABLE)?;
     Ok(ctx.make_inst(
         Mnemonic::Andi,
         Some(size),
@@ -675,7 +583,7 @@ fn decode_subi(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Deco
     let mode = ((opcode >> 3) & 0x7) as u8;
     let reg = (opcode & 0x7) as u8;
     let imm = read_immediate(ctx, size)?;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let ea = ctx.decode_ea(mode, reg, size, EaClass::DATA_ALTERABLE)?;
     Ok(ctx.make_inst(
         Mnemonic::Subi,
         Some(size),
@@ -693,7 +601,7 @@ fn decode_addi(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Deco
     let mode = ((opcode >> 3) & 0x7) as u8;
     let reg = (opcode & 0x7) as u8;
     let imm = read_immediate(ctx, size)?;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let ea = ctx.decode_ea(mode, reg, size, EaClass::DATA_ALTERABLE)?;
     Ok(ctx.make_inst(
         Mnemonic::Addi,
         Some(size),
@@ -739,7 +647,7 @@ fn decode_eori(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Deco
     }
 
     let imm = read_immediate(ctx, size)?;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let ea = ctx.decode_ea(mode, reg, size, EaClass::DATA_ALTERABLE)?;
     Ok(ctx.make_inst(
         Mnemonic::Eori,
         Some(size),
@@ -757,7 +665,13 @@ fn decode_cmpi(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Deco
     let mode = ((opcode >> 3) & 0x7) as u8;
     let reg = (opcode & 0x7) as u8;
     let imm = read_immediate(ctx, size)?;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    // PC-relative destinations were added with the 68020
+    let allowed = if cpu_supports(ctx, CpuVariant::M68020) {
+        EaClass::DATA_ALTERABLE.or(EaClass::PC_RELATIVE)
+    } else {
+        EaClass::DATA_ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
     Ok(ctx.make_inst(
         Mnemonic::Cmpi,
         Some(size),
@@ -787,7 +701,13 @@ fn decode_bit_static(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction
 
     // Bit ops on Dn are longword; on memory they're byte
     let size = if mode == 0 { Size::Long } else { Size::Byte };
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    // BTST only reads its operand, so it also accepts PC-relative modes
+    let allowed = if mnemonic == Mnemonic::Btst {
+        EaClass::DATA_ALTERABLE.or(EaClass::PC_RELATIVE)
+    } else {
+        EaClass::DATA_ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
     Ok(ctx.make_inst(
         mnemonic,
         None,
@@ -800,45 +720,32 @@ fn decode_bit_static(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction
     ))
 }
 
-fn decode_cas_chk2_cmp2(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, DecodeError> {
-    // Group 0, subcode 7: CAS (CHK2/CMP2 too complex for now, requires different analysis)
-    // CAS format: 0000_dn__01s_mmm_rrr where s determines size
-    // Pattern check: bits 8-7 must be 01 for CAS, otherwise not CAS
-
+fn decode_cas(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, DecodeError> {
+    // CAS Dc,Du,<ea>: 0000_1ss0_11_mmm_rrr, where ss is 01=byte, 10=word, 11=long
     if !cpu_supports(ctx, CpuVariant::M68020) {
         return Ok(make_dc_word(ctx, opcode));
     }
-
-    // Check if this is CAS (bits 8-7 = 01)
-    let bits_8_7 = (opcode >> 7) & 0x3;
-    if bits_8_7 != 0b01 {
-        // Not CAS - could be CHK2/CMP2 but we don't support those yet
-        return Ok(make_dc_word(ctx, opcode));
-    }
-
-    // Decode CAS
-    let size_bit = (opcode >> 6) & 0x1; // Bit 6 determines size (0=W, 1=L)
-    let size = if size_bit == 0 {
-        Size::Word
-    } else {
-        Size::Long
+    let size = match (opcode >> 9) & 0x3 {
+        1 => Size::Byte,
+        2 => Size::Word,
+        _ => Size::Long,
     };
-
     let mode = ((opcode >> 3) & 0x7) as u8;
     let reg = (opcode & 0x7) as u8;
 
+    // Extension word: 0000_000u_uu00_0ccc
     let ext = ctx.read_u16()?;
-    let dc_reg = ((ext >> 13) & 0x7) as u8; // bits 15-13 - compare register
-    let du_reg = ((ext >> 6) & 0x7) as u8; // bits 8-6 - update register
+    let compare_reg = (ext & 0x7) as u8;
+    let update_reg = ((ext >> 6) & 0x7) as u8;
 
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let ea = ctx.decode_ea(mode, reg, size, EaClass::MEMORY_ALTERABLE)?;
     Ok(ctx.make_inst(
         Mnemonic::Cas,
         Some(size),
         None,
         vec![
-            Operand::Ea(EffectiveAddress::DataDirect(dc_reg)),
-            Operand::Ea(EffectiveAddress::DataDirect(du_reg)),
+            Operand::Ea(EffectiveAddress::DataDirect(compare_reg)),
+            Operand::Ea(EffectiveAddress::DataDirect(update_reg)),
             Operand::Ea(ea),
         ],
         CpuVariant::M68020,
@@ -861,7 +768,12 @@ fn decode_bit_dynamic(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instructio
     };
 
     let size = if mode == 0 { Size::Long } else { Size::Byte };
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let allowed = if mnemonic == Mnemonic::Btst {
+        EaClass::DATA
+    } else {
+        EaClass::DATA_ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
     Ok(ctx.make_inst(
         mnemonic,
         None,
@@ -920,20 +832,20 @@ fn decode_move(
     let dst_reg = ((opcode >> 9) & 0x7) as u8;
     let dst_mode = ((opcode >> 6) & 0x7) as u8;
 
-    let src_ea = ctx.decode_ea(src_mode, src_reg, size)?;
+    // Byte operations cannot touch address registers. Reject MOVEA.B before
+    // reading any extension words.
+    if size == Size::Byte && dst_mode == 1 {
+        return Ok(make_dc_word(ctx, opcode));
+    }
+
+    let src_ea = ctx.decode_ea(src_mode, src_reg, size, EaClass::source(size))?;
     let src_cpu = src_ea.min_cpu();
 
     // MOVEA: destination is an address register (mode 1)
     if dst_mode == 1 {
-        // MOVEA only supports word and long
-        let movea_size = if size == Size::Byte {
-            return Ok(make_dc_word(ctx, opcode));
-        } else {
-            size
-        };
         return Ok(ctx.make_inst(
             Mnemonic::Movea,
-            Some(movea_size),
+            Some(size),
             None,
             vec![
                 Operand::Ea(src_ea),
@@ -943,7 +855,7 @@ fn decode_move(
         ));
     }
 
-    let dst_ea = ctx.decode_ea(dst_mode, dst_reg, size)?;
+    let dst_ea = ctx.decode_ea(dst_mode, dst_reg, size, EaClass::DATA_ALTERABLE)?;
     let cpu_required = if src_cpu >= dst_ea.min_cpu() {
         src_cpu
     } else {
@@ -1095,7 +1007,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // PEA <ea>
     if (opcode & 0xFFC0) == 0x4840 && mode != 0 {
-        let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Long, EaClass::CONTROL)?;
         return Ok(ctx.make_inst(
             Mnemonic::Pea,
             Some(Size::Long),
@@ -1120,7 +1032,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
     }
 
     // EXT.W Dn or EXT.L Dn
-    if (opcode & 0xFEB8) == 0x4880 && mode == 0 {
+    if (opcode & 0xFFB8) == 0x4880 {
         let size = if (opcode & 0x0040) != 0 {
             Size::Long
         } else {
@@ -1143,7 +1055,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
     // LEA <ea>,An
     if (opcode & 0xF1C0) == 0x41C0 {
         let an = ((opcode >> 9) & 0x7) as u8;
-        let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Long, EaClass::CONTROL)?;
         let cpu_required = ea.min_cpu();
         return Ok(ctx.make_inst(
             Mnemonic::Lea,
@@ -1160,7 +1072,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
     // CHK <ea>,Dn
     if (opcode & 0xF1C0) == 0x4180 {
         let dn = ((opcode >> 9) & 0x7) as u8;
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA)?;
         return Ok(ctx.make_inst(
             Mnemonic::Chk,
             Some(Size::Word),
@@ -1175,7 +1087,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // JMP / JSR
     if (opcode & 0xFFC0) == 0x4EC0 {
-        let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Long, EaClass::CONTROL)?;
         return Ok(ctx.make_inst(
             Mnemonic::Jmp,
             None,
@@ -1185,7 +1097,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         ));
     }
     if (opcode & 0xFFC0) == 0x4E80 {
-        let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Long, EaClass::CONTROL)?;
         return Ok(ctx.make_inst(
             Mnemonic::Jsr,
             None,
@@ -1197,7 +1109,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // NBCD <ea>
     if (opcode & 0xFFC0) == 0x4800 {
-        let ea = ctx.decode_ea(mode, reg, Size::Byte)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Byte, EaClass::DATA_ALTERABLE)?;
         return Ok(ctx.make_inst(
             Mnemonic::Nbcd,
             Some(Size::Byte),
@@ -1209,7 +1121,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // TAS <ea>
     if (opcode & 0xFFC0) == 0x4AC0 {
-        let ea = ctx.decode_ea(mode, reg, Size::Byte)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Byte, EaClass::DATA_ALTERABLE)?;
         return Ok(ctx.make_inst(
             Mnemonic::Tas,
             Some(Size::Byte),
@@ -1221,7 +1133,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // MOVE from SR: 0100_0000_11_mmmrrr
     if (opcode & 0xFFC0) == 0x40C0 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA_ALTERABLE)?;
         return Ok(ctx.make_inst(
             Mnemonic::MoveFromSr,
             Some(Size::Word),
@@ -1233,7 +1145,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // MOVE to CCR: 0100_0100_11_mmmrrr
     if (opcode & 0xFFC0) == 0x44C0 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA)?;
         return Ok(ctx.make_inst(
             Mnemonic::MoveToCcr,
             None,
@@ -1245,7 +1157,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // MOVE to SR: 0100_0110_11_mmmrrr
     if (opcode & 0xFFC0) == 0x46C0 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA)?;
         return Ok(ctx.make_inst(
             Mnemonic::MoveToSr,
             Some(Size::Word),
@@ -1258,7 +1170,7 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
     // NEG, NEGX, NOT, CLR, TST: 0100_ooo_ss_mmmrrr
     let sub_op = (opcode >> 9) & 0x7;
     let size_bits = (opcode >> 6) & 0x3;
-    if size_bits != 3 {
+    if size_bits != 3 && (opcode & 0x0100) == 0 {
         if let Ok(size) = decode_size_2bit(size_bits) {
             let mnemonic = match sub_op {
                 0 => Mnemonic::Negx,
@@ -1268,7 +1180,13 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
                 5 => Mnemonic::Tst,
                 _ => return Ok(make_dc_word(ctx, opcode)),
             };
-            let ea = ctx.decode_ea(mode, reg, size)?;
+            // TST gained every read-only mode with the 68020, and An for .w/.l
+            let allowed = if mnemonic == Mnemonic::Tst && cpu_supports(ctx, CpuVariant::M68020) {
+                EaClass::source(size)
+            } else {
+                EaClass::DATA_ALTERABLE
+            };
+            let ea = ctx.decode_ea(mode, reg, size, allowed)?;
             return Ok(ctx.make_inst(
                 mnemonic,
                 Some(size),
@@ -1293,7 +1211,12 @@ fn decode_movem(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Dec
     let reg = (opcode & 0x7) as u8;
 
     let register_mask = ctx.read_u16()?;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let allowed = if direction == 0 {
+        EaClass::CONTROL_ALTERABLE.or(EaClass::PREDECREMENT)
+    } else {
+        EaClass::CONTROL.or(EaClass::POSTINCREMENT)
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
 
     if direction == 0 {
         Ok(ctx.make_inst(
@@ -1374,7 +1297,7 @@ fn decode_group5(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         }
 
         // Scc <ea>
-        let ea = ctx.decode_ea(mode, reg, Size::Byte)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Byte, EaClass::DATA_ALTERABLE)?;
         return Ok(ctx.make_inst(
             Mnemonic::Scc,
             Some(Size::Byte),
@@ -1392,7 +1315,12 @@ fn decode_group5(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
     }
     let mode = ((opcode >> 3) & 0x7) as u8;
     let reg = (opcode & 0x7) as u8;
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let allowed = if size == Size::Byte {
+        EaClass::DATA_ALTERABLE
+    } else {
+        EaClass::ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
 
     let mnemonic = if (opcode & 0x0100) == 0 {
         Mnemonic::Addq
@@ -1511,7 +1439,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         if !cpu_supports(ctx, CpuVariant::M68020) {
             return Ok(make_dc_word(ctx, opcode));
         }
-        let adjustment = ctx.read_u16()? as i16;
+        let adjustment = ctx.read_u16()?;
         let (src, dst) = if mode == 0 {
             (
                 Operand::Ea(EffectiveAddress::DataDirect(reg)),
@@ -1541,7 +1469,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         if !cpu_supports(ctx, CpuVariant::M68020) {
             return Ok(make_dc_word(ctx, opcode));
         }
-        let adjustment = ctx.read_u16()? as i16;
+        let adjustment = ctx.read_u16()?;
         let (src, dst) = if mode == 0 {
             (
                 Operand::Ea(EffectiveAddress::DataDirect(reg)),
@@ -1568,7 +1496,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // DIVU <ea>,Dn
     if op_mode == 3 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA)?;
         return Ok(ctx.make_inst(
             Mnemonic::Divu,
             Some(Size::Word),
@@ -1583,7 +1511,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // DIVS <ea>,Dn
     if op_mode == 7 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA)?;
         return Ok(ctx.make_inst(
             Mnemonic::Divs,
             Some(Size::Word),
@@ -1603,8 +1531,13 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         2 => Size::Long,
         _ => return Ok(make_dc_word(ctx, opcode)),
     };
-    let ea = ctx.decode_ea(mode, reg, size)?;
     let direction = (op_mode >> 2) & 1;
+    let allowed = if direction == 0 {
+        EaClass::DATA
+    } else {
+        EaClass::MEMORY_ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
     if direction == 0 {
         Ok(ctx.make_inst(
             Mnemonic::Or,
@@ -1668,7 +1601,7 @@ fn decode_group9(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // SUBA <ea>,An
     if op_mode == 3 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::ANY)?;
         return Ok(ctx.make_inst(
             Mnemonic::Suba,
             Some(Size::Word),
@@ -1681,7 +1614,7 @@ fn decode_group9(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         ));
     }
     if op_mode == 7 {
-        let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Long, EaClass::ANY)?;
         return Ok(ctx.make_inst(
             Mnemonic::Suba,
             Some(Size::Long),
@@ -1701,8 +1634,13 @@ fn decode_group9(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         2 => Size::Long,
         _ => return Ok(make_dc_word(ctx, opcode)),
     };
-    let ea = ctx.decode_ea(mode, reg, size)?;
     let direction = (op_mode >> 2) & 1;
+    let allowed = if direction == 0 {
+        EaClass::source(size)
+    } else {
+        EaClass::MEMORY_ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
     if direction == 0 {
         Ok(ctx.make_inst(
             Mnemonic::Sub,
@@ -1738,7 +1676,7 @@ fn decode_group_b(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
 
     // CMPA
     if op_mode == 3 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::ANY)?;
         return Ok(ctx.make_inst(
             Mnemonic::Cmpa,
             Some(Size::Word),
@@ -1751,7 +1689,7 @@ fn decode_group_b(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
         ));
     }
     if op_mode == 7 {
-        let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Long, EaClass::ANY)?;
         return Ok(ctx.make_inst(
             Mnemonic::Cmpa,
             Some(Size::Long),
@@ -1792,7 +1730,7 @@ fn decode_group_b(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
             6 => Size::Long,
             _ => unreachable!(),
         };
-        let ea = ctx.decode_ea(mode, reg, size)?;
+        let ea = ctx.decode_ea(mode, reg, size, EaClass::DATA_ALTERABLE)?;
         return Ok(ctx.make_inst(
             Mnemonic::Eor,
             Some(size),
@@ -1812,7 +1750,7 @@ fn decode_group_b(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
         2 => Size::Long,
         _ => return Ok(make_dc_word(ctx, opcode)),
     };
-    let ea = ctx.decode_ea(mode, reg, size)?;
+    let ea = ctx.decode_ea(mode, reg, size, EaClass::source(size))?;
     Ok(ctx.make_inst(
         Mnemonic::Cmp,
         Some(size),
@@ -1898,7 +1836,7 @@ fn decode_group_c(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
 
     // MULU <ea>,Dn
     if op_mode == 3 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA)?;
         return Ok(ctx.make_inst(
             Mnemonic::Mulu,
             Some(Size::Word),
@@ -1913,7 +1851,7 @@ fn decode_group_c(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
 
     // MULS <ea>,Dn
     if op_mode == 7 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::DATA)?;
         return Ok(ctx.make_inst(
             Mnemonic::Muls,
             Some(Size::Word),
@@ -1933,8 +1871,13 @@ fn decode_group_c(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
         2 => Size::Long,
         _ => return Ok(make_dc_word(ctx, opcode)),
     };
-    let ea = ctx.decode_ea(mode, reg, size)?;
     let direction = (op_mode >> 2) & 1;
+    let allowed = if direction == 0 {
+        EaClass::DATA
+    } else {
+        EaClass::MEMORY_ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
     if direction == 0 {
         Ok(ctx.make_inst(
             Mnemonic::And,
@@ -1998,7 +1941,7 @@ fn decode_group_d(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
 
     // ADDA
     if op_mode == 3 {
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::ANY)?;
         return Ok(ctx.make_inst(
             Mnemonic::Adda,
             Some(Size::Word),
@@ -2011,7 +1954,7 @@ fn decode_group_d(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
         ));
     }
     if op_mode == 7 {
-        let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Long, EaClass::ANY)?;
         return Ok(ctx.make_inst(
             Mnemonic::Adda,
             Some(Size::Long),
@@ -2031,8 +1974,13 @@ fn decode_group_d(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
         2 => Size::Long,
         _ => return Ok(make_dc_word(ctx, opcode)),
     };
-    let ea = ctx.decode_ea(mode, reg, size)?;
     let direction = (op_mode >> 2) & 1;
+    let allowed = if direction == 0 {
+        EaClass::source(size)
+    } else {
+        EaClass::MEMORY_ALTERABLE
+    };
+    let ea = ctx.decode_ea(mode, reg, size, allowed)?;
     if direction == 0 {
         Ok(ctx.make_inst(
             Mnemonic::Add,
@@ -2088,7 +2036,7 @@ fn decode_group_e(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, D
             _ => unreachable!(),
         };
 
-        let ea = ctx.decode_ea(mode, reg, Size::Word)?;
+        let ea = ctx.decode_ea(mode, reg, Size::Word, EaClass::MEMORY_ALTERABLE)?;
         return Ok(ctx.make_inst(
             mnemonic,
             Some(Size::Word),
@@ -2178,13 +2126,24 @@ fn decode_bitfield(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, 
     let width = if (ext & 0x0020) != 0 {
         BitFieldParam::Register((ext & 0x7) as u8)
     } else {
-        BitFieldParam::Immediate((ext & 0x1F) as u8)
+        // A width field of 0 means 32
+        BitFieldParam::Immediate(match (ext & 0x1F) as u8 {
+            0 => 32,
+            n => n,
+        })
     };
 
     let bf_operand = Operand::BitField { offset, width };
 
     // Decode the EA operand
-    let ea = ctx.decode_ea(mode, reg, Size::Long)?;
+    let allowed = match mnemonic {
+        // These only read the field, so PC-relative operands are allowed
+        Mnemonic::Bftst | Mnemonic::Bfextu | Mnemonic::Bfexts | Mnemonic::Bfffo => {
+            EaClass::CONTROL.or(EaClass::DATA_REGISTER)
+        }
+        _ => EaClass::CONTROL_ALTERABLE.or(EaClass::DATA_REGISTER),
+    };
+    let ea = ctx.decode_ea(mode, reg, Size::Long, allowed)?;
     let cpu_required = std::cmp::max(CpuVariant::M68020, ea.min_cpu());
 
     // Build operand list based on instruction type
@@ -2241,14 +2200,21 @@ fn read_immediate(ctx: &mut DecodeCtx<'_>, size: Size) -> Result<u32, DecodeErro
     }
 }
 
+/// Emit just the opcode word as data.
+///
+/// Any extension words already read are left for the caller to decode next,
+/// so no bytes disappear from the listing.
 fn make_dc_word(ctx: &DecodeCtx<'_>, opcode: u16) -> Instruction {
-    ctx.make_inst(
-        Mnemonic::Dc,
-        Some(Size::Word),
-        None,
-        vec![Operand::Ea(EffectiveAddress::Immediate(opcode as u32))],
-        CpuVariant::M68000,
-    )
+    Instruction {
+        address: ctx.address(),
+        size_bytes: 2,
+        raw_bytes: opcode.to_be_bytes().to_vec(),
+        mnemonic: Mnemonic::Dc,
+        size: Some(Size::Word),
+        condition: None,
+        operands: vec![Operand::Ea(EffectiveAddress::Immediate(opcode as u32))],
+        cpu_required: CpuVariant::M68000,
+    }
 }
 
 /// Returns true if the configured CPU supports the given variant.
@@ -2532,8 +2498,8 @@ mod tests {
 
     #[test]
     fn test_cas_d0_d1_a0() {
-        // CAS.L D0,D1,(A0) = 0x0EC0 + extension (Dc=0 in bits 15-13, Du=1 in bits 8-6)
-        let inst = decode(&[0x0E, 0xC0, 0x00, 0x41]);
+        // CAS.L D0,D1,(A0) = 0x0ED0 + extension (Du=1 in bits 8-6, Dc=0 in bits 2-0)
+        let inst = decode(&[0x0E, 0xD0, 0x00, 0x40]);
         assert_eq!(inst.mnemonic, Mnemonic::Cas);
         assert_eq!(inst.size, Some(Size::Long));
         assert_eq!(inst.operands.len(), 3);

@@ -390,7 +390,7 @@ pub enum Operand {
 /// A bit field parameter — either an immediate value or a data register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitFieldParam {
-    /// Immediate value (0-31 for offset, 1-32 for width where 0 encodes 32).
+    /// Immediate value (0-31 for an offset, 1-32 for a width).
     Immediate(u8),
     /// Data register D0-D7.
     Register(u8),
