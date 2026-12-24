@@ -33,7 +33,7 @@ Some IDs mean something different in an executable than in an object file, and r
 
 ### Hunk Metadata Attachment
 
-The file interleaves content hunks (CODE/DATA/BSS) with metadata hunks (RELOC32, SYMBOL, DEBUG). Metadata attaches to the most recently parsed content hunk, except HUNK_NAME, which normally comes before the hunk it names. The parser uses `hunks.last_mut()` for this. Order within the file is:
+The file interleaves content hunks (CODE/DATA/BSS) with metadata hunks (RELOC32, SYMBOL, DEBUG). Metadata attaches to the most recently parsed content hunk, except HUNK_NAME, which normally comes before the hunk it names. A name found inside a hunk belongs to it only if `HUNK_END` comes before the next content hunk. The parser uses `hunks.last_mut()` for this. Order within the file is:
 
 ```
 HUNK_CODE (or DATA or BSS)
@@ -46,6 +46,10 @@ HUNK_END
 ### HUNK_EXT Skipping
 
 HUNK_EXT entries have a different structure from HUNK_SYMBOL — the upper 8 bits of the name-length word encode an entry type that determines what follows. Types < 128 are definitions (name + value), types >= 128 are references (name + count + offsets). The common symbol types (130, 137) add an extra size word. The parser skips HUNK_EXT entirely.
+
+## Naming exec Calls
+
+`ExecBaseTracker` names an A6 call only after a visible `movea.l 4.w,a6`. A relocated operand of 4 does not count, because it is offset 4 of another hunk. The state is dropped at every offset in `collect_entry_points()`: symbols, branch targets, PC-relative `jmp`/`jsr`/`lea`/`pea` targets and relocated pointers from any hunk. Targets of computed jumps are not known.
 
 ## 68k Instruction Decoder
 

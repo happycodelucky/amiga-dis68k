@@ -6,9 +6,10 @@
 
 use std::collections::BTreeSet;
 
+use crate::hunk::types::Hunk;
 use crate::m68k::addressing::EffectiveAddress;
 use crate::m68k::decode::decode_instruction;
-use crate::m68k::instruction::{Mnemonic, Operand};
+use crate::m68k::instruction::{Instruction, Mnemonic, Operand};
 use crate::m68k::variants::CpuVariant;
 
 /// Scan a code section and collect all branch/jump target addresses.
@@ -53,6 +54,72 @@ pub fn collect_branch_targets(data: &[u8], base_address: u32, cpu: CpuVariant) -
     targets.retain(|&addr| addr >= hunk_start && addr < hunk_end);
 
     targets
+}
+
+/// Collect every offset in `hunk` that code is known to be able to enter.
+///
+/// Unlike [`collect_branch_targets`], this is not a list of labels to print.
+/// It also covers symbols, long branches, addresses taken relative to the PC,
+/// and relocated pointers from any hunk in `all_hunks`. Some of these may be
+/// data. Computed jumps, such as jump tables of offsets, are not found.
+pub(crate) fn collect_entry_points(
+    hunk: &Hunk,
+    all_hunks: &[Hunk],
+    cpu: CpuVariant,
+) -> BTreeSet<u32> {
+    let mut entries = collect_branch_targets(&hunk.data, 0, cpu);
+    entries.extend(hunk.symbols.iter().map(|symbol| symbol.value));
+
+    let mut offset = 0usize;
+    while offset < hunk.data.len() {
+        let Ok(inst) = decode_instruction(&hunk.data, offset, 0, cpu) else {
+            offset += 2;
+            continue;
+        };
+        if let Some(displacement) = pc_relative_reference(&inst) {
+            // Both kinds count from the word after the opcode
+            entries.insert((offset as u32 + 2).wrapping_add_signed(displacement));
+        }
+        offset += inst.size_bytes as usize;
+    }
+
+    for source in all_hunks {
+        let into_hunk = source
+            .relocations
+            .iter()
+            .filter(|reloc| reloc.target_hunk as usize == hunk.index);
+        for &site in into_hunk.flat_map(|reloc| &reloc.offsets) {
+            let pointer = source
+                .data
+                .get(site as usize..)
+                .and_then(|rest| rest.first_chunk::<4>());
+            entries.extend(pointer.map(|bytes| u32::from_be_bytes(*bytes)));
+        }
+    }
+
+    entries
+}
+
+/// The displacement of a long branch, or of a jump to or address of a
+/// PC-relative location.
+fn pc_relative_reference(inst: &Instruction) -> Option<i32> {
+    let takes_address = matches!(
+        inst.mnemonic,
+        Mnemonic::Jmp | Mnemonic::Jsr | Mnemonic::Lea | Mnemonic::Pea
+    );
+    match inst.operands.first()? {
+        Operand::Displacement32(displacement) => Some(*displacement),
+        Operand::Ea(EffectiveAddress::PcDisplacement(displacement)) if takes_address => {
+            Some(i32::from(*displacement))
+        }
+        Operand::Ea(EffectiveAddress::PcBaseDisplacement {
+            base_suppressed: false,
+            base_disp,
+            index_reg: None,
+            ..
+        }) if takes_address => Some(*base_disp),
+        _ => None,
+    }
 }
 
 /// Extract branch/jump target addresses from an instruction's operands.

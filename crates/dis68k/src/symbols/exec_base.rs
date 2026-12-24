@@ -8,7 +8,8 @@ const MOVEM_A6: u16 = 1 << 14;
 
 /// Follows straight-line code to tell when A6 is certain to be ExecBase.
 ///
-/// Address 4 always holds ExecBase, so `movea.l 4.w,a6` proves what A6 is.
+/// Address 4 always holds ExecBase, so `movea.l 4.w,a6` proves what A6 is. A
+/// relocated operand of 4 is different: it is offset 4 in some hunk.
 /// Any instruction that could change A6, or any point that could be reached
 /// from elsewhere, discards that knowledge. An unnamed call is better than a
 /// wrongly named one.
@@ -33,8 +34,10 @@ impl ExecBaseTracker {
     }
 
     /// Update the state for an instruction that has just executed.
-    pub fn step(&mut self, inst: &Instruction) {
-        if loads_exec_base(inst) {
+    ///
+    /// `relocated` says whether the loader patches any part of it.
+    pub fn step(&mut self, inst: &Instruction, relocated: bool) {
+        if loads_exec_base(inst) && !relocated {
             self.a6_is_exec = true;
         } else if ends_straight_line(inst) || may_change_a6(inst) {
             self.a6_is_exec = false;
@@ -120,7 +123,7 @@ mod tests {
         let mut offset = 0;
         while offset < bytes.len() {
             let inst = decode_instruction(&bytes, offset, 0, CpuVariant::M68000).unwrap();
-            tracker.step(&inst);
+            tracker.step(&inst, false);
             offset += inst.size_bytes as usize;
         }
         tracker.a6_is_exec()
@@ -129,6 +132,19 @@ mod tests {
     #[test]
     fn starts_unknown() {
         assert!(!ExecBaseTracker::new().a6_is_exec());
+    }
+
+    #[test]
+    fn relocated_load_is_not_exec() {
+        // movea.l $00000004,a6
+        let bytes = [0x2C, 0x79, 0x00, 0x00, 0x00, 0x04];
+        let inst = decode_instruction(&bytes, 0, 0, CpuVariant::M68000).unwrap();
+        let mut tracker = ExecBaseTracker::new();
+        tracker.step(&inst, false);
+        assert!(tracker.a6_is_exec());
+        // It also replaces an ExecBase that was there before
+        tracker.step(&inst, true);
+        assert!(!tracker.a6_is_exec());
     }
 
     #[test]

@@ -1,10 +1,12 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::hunk::types::{Hunk, HunkFile, HunkType};
 use crate::m68k::addressing::EffectiveAddress;
 use crate::m68k::decode::{decode_instruction, DecodeError};
 use crate::m68k::instruction::{Mnemonic, Operand};
 use crate::m68k::variants::CpuVariant;
 use crate::symbols::exec_base::ExecBaseTracker;
-use crate::symbols::labels::collect_branch_targets;
+use crate::symbols::labels::{collect_branch_targets, collect_entry_points};
 use crate::symbols::resolver::{
     AutoLabelResolver, CompositeResolver, HunkSymbolResolver, SymbolResolver,
 };
@@ -119,8 +121,13 @@ pub fn generate_listing(
                 // Build a per-hunk composite resolver if symbols are enabled
                 if options.symbols {
                     let hunk_resolver = build_code_resolver(hunk, resolver, options.cpu);
+                    let facts = CodeFacts {
+                        entry_points: collect_entry_points(hunk, &hunk_file.hunks, options.cpu),
+                        relocations: build_relocation_map(hunk),
+                    };
                     disassemble_code(
                         &hunk.data,
+                        &facts,
                         &mut lines,
                         &mut line_num,
                         options,
@@ -130,6 +137,7 @@ pub fn generate_listing(
                 } else {
                     disassemble_code(
                         &hunk.data,
+                        &CodeFacts::default(),
                         &mut lines,
                         &mut line_num,
                         options,
@@ -142,7 +150,7 @@ pub fn generate_listing(
                 let reloc_offsets = if options.symbols {
                     build_relocation_map(hunk)
                 } else {
-                    std::collections::BTreeMap::new()
+                    BTreeMap::new()
                 };
                 format_data_section(
                     &hunk.data,
@@ -211,8 +219,8 @@ fn build_code_resolver<'a>(
 }
 
 /// Build a map from byte offset → target hunk index for relocation annotations.
-fn build_relocation_map(hunk: &Hunk) -> std::collections::BTreeMap<u32, u32> {
-    let mut map = std::collections::BTreeMap::new();
+fn build_relocation_map(hunk: &Hunk) -> BTreeMap<u32, u32> {
+    let mut map = BTreeMap::new();
     for reloc in &hunk.relocations {
         for &offset in &reloc.offsets {
             map.insert(offset, reloc.target_hunk);
@@ -221,8 +229,18 @@ fn build_relocation_map(hunk: &Hunk) -> std::collections::BTreeMap<u32, u32> {
     map
 }
 
+/// What is known about a code hunk besides its bytes, for tracking A6.
+#[derive(Default)]
+struct CodeFacts {
+    /// Offsets that other code may jump to, labelled or not.
+    entry_points: BTreeSet<u32>,
+    /// Offsets of relocated longwords, with their target hunks.
+    relocations: BTreeMap<u32, u32>,
+}
+
 fn disassemble_code(
     data: &[u8],
+    facts: &CodeFacts,
     lines: &mut Vec<ListingLine>,
     line_num: &mut u32,
     options: &ListingOptions,
@@ -240,6 +258,10 @@ fn disassemble_code(
                 // Other code can arrive here with a different A6
                 a6.reset();
             }
+        }
+
+        if facts.entry_points.contains(&(offset as u32)) {
+            a6.reset();
         }
 
         match decode_instruction(data, offset, 0, options.cpu) {
@@ -268,8 +290,15 @@ fn disassemble_code(
                 }
 
                 push_line(lines, line_num, options, text);
-                a6.step(&inst);
+                let start = offset as u32;
                 offset += inst.size_bytes as usize;
+                let end = offset as u32;
+                let relocated = facts.relocations.range(start..end).next().is_some();
+                a6.step(&inst, relocated);
+                // An entry inside this instruction skips part of it
+                if facts.entry_points.range(start + 1..end).next().is_some() {
+                    a6.reset();
+                }
             }
             Err(DecodeError::UnexpectedEof { .. }) => {
                 // Remaining bytes that don't form a complete instruction
@@ -369,7 +398,7 @@ fn format_data_section(
     lines: &mut Vec<ListingLine>,
     line_num: &mut u32,
     options: &ListingOptions,
-    reloc_map: &std::collections::BTreeMap<u32, u32>,
+    reloc_map: &BTreeMap<u32, u32>,
 ) {
     // Try to detect ASCII strings; otherwise emit as hex dc.l/dc.b
     let mut offset = 0usize;
