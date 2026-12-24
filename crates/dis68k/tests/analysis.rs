@@ -1,7 +1,10 @@
 //! What a listing works out about a program: which bytes are code, where jumps
 //! through tables go, and what calls and operands mean.
 
-use dis68k::{generate_listing, parse_hunk_file, CpuVariant, ListingOptions, LvoResolver};
+use dis68k::{
+    disassemble, generate_listing, parse_hunk_file, CpuVariant, HunkAddress, ListingOptions,
+    LvoResolver, RowKind,
+};
 
 mod common;
 use common::{build, code, data, TestHunk, BSS};
@@ -184,6 +187,70 @@ fn checked_index_limits_a_jump_table() {
     let lines = lines(&[code(&words)]);
     let count = lines.iter().filter(|line| line.starts_with("dc.w loc"));
     assert_eq!(count.count(), 2, "{lines:#?}");
+}
+
+/// How many entries a table of two has in a listing, if `setup` leaves the
+/// index in D0. What follows the table would be valid entries too.
+fn table_before_code(setup: &[u16]) -> usize {
+    let mut words = setup.to_vec();
+    let branch = words
+        .iter()
+        .position(|&word| word == 0x6400 || word == 0x6200);
+    let after = |at: usize, words: &[u16]| (2 * (words.len() + 4) - at) as u16;
+    let branch = branch.unwrap();
+    // To the first target, which comes before the table
+    words[branch] |= after(2 * branch + 2, &words);
+    words.extend([0x4EFB, 0x0006]); // jmp table(pc,d0.w)
+    words.extend([0x4E75, 0x4E75]); // two targets
+    words.extend([0xFFFC, 0xFFFE]); // table
+    words.extend([0xFFFC, 0xFFFE, 0x4E75]);
+    words.resize(words.len().next_multiple_of(2), 0x4E71);
+    let lines = lines(&[code(&words)]);
+    let entries = lines.iter().filter(|line| line.starts_with("dc.w loc"));
+    entries.count()
+}
+
+#[test]
+fn limit_of_a_jump_table_depends_on_the_scale_of_its_index() {
+    let load = [0x303B, 0x000A]; // move.w table(pc,d0.w),d0
+    let entries = |check: &[u16], scale: &[u16]| table_before_code(&[check, scale, &load].concat());
+    let doubled = [0xD040]; // add.w d0,d0
+    let shifted = [0xE348]; // lsl.w #1,d0
+    let extended = [0x48C0]; // ext.l d0
+
+    // cmpi.w #n,d0; bcc.s or bhi.s
+    assert_eq!(entries(&[0x0C40, 2, 0x6400], &doubled), 2);
+    assert_eq!(entries(&[0x0C40, 2, 0x6400], &shifted), 2);
+    assert_eq!(entries(&[0x0C40, 1, 0x6200], &doubled), 2);
+
+    // The index is already in bytes when it is checked
+    assert_eq!(entries(&[0xD040, 0x0C40, 4, 0x6400], &[]), 2);
+    assert_eq!(entries(&[0xD040, 0x0C40, 4, 0x6400], &extended), 2);
+    assert_eq!(entries(&[0xD040, 0x0C40, 3, 0x6400], &[]), 2);
+    assert_eq!(entries(&[0xD040, 0x0C40, 2, 0x6200], &[]), 2);
+
+    // The operand scales it: move.w table(pc,d0.w*2),d0
+    let scaled = [0x0C40, 2, 0x6400, 0x303B, 0x020A];
+    assert_eq!(table_before_code(&scaled), 2);
+}
+
+#[test]
+fn limit_of_a_table_of_branches_is_in_bytes() {
+    let words = [
+        0x0C40, 0x0004, // 00 cmpi.w #4,d0
+        0x640A, //         04 bcc.s  $10
+        0x4EBB, 0x0002, // 06 jsr    table(pc,d0.w)
+        0x60F4, //         0A table: bra.s $00
+        0x60F2, //         0C bra.s  $00
+        0x60F0, //         0E not in the table, though it is a branch too
+        0x4E75, 0x4E71, // 10
+    ];
+    let file = parse_hunk_file(&build(&[code(&words)])).unwrap();
+    let result = disassemble(&file, &ListingOptions::default(), None);
+    let rows = result.hunks[0].rows.iter();
+    let called = rows.filter(|row| row.function.as_ref().is_some_and(|f| !f.callers.is_empty()));
+    let called: Vec<_> = called.map(|row| row.offset).collect();
+    assert_eq!(called, [0x0A, 0x0C]);
 }
 
 #[test]
@@ -458,6 +525,111 @@ fn functions_list_their_callers() {
             "; Function, address taken, called from hunk 0 00000002",
         ]
     );
+}
+
+#[test]
+fn entries_lead_to_code() {
+    // Nothing refers to the code in the data hunk
+    let hunks = [code(&[0x4E75, 0x4E71]), {
+        let mut hunk = code(&[0xFFFF, 0x4EAE, 0xFFE2, 0x4E75]);
+        hunk.kind = common::DATA;
+        hunk
+    }];
+    let file = parse_hunk_file(&build(&hunks)).unwrap();
+    let at = |offset| HunkAddress { hunk: 1, offset };
+    let mut options = ListingOptions::default();
+    let kinds = |options: &ListingOptions| {
+        let result = disassemble(&file, options, Some(&LvoResolver));
+        let rows = &result.hunks[1].rows;
+        let kinds: Vec<_> = rows.iter().map(|row| (row.offset, row.kind)).collect();
+        let unnamed = rows.iter().filter(|row| row.unnamed_call).count();
+        (kinds, unnamed, result.failed_entries)
+    };
+    let data = vec![(0, RowKind::Data), (4, RowKind::Data)];
+    assert_eq!(kinds(&options), (data, 0, vec![]));
+
+    options.entries = vec![at(2), at(0), at(100)];
+    let found = vec![
+        (0, RowKind::Data),
+        (2, RowKind::Instruction),
+        (6, RowKind::Instruction),
+    ];
+    assert_eq!(kinds(&options), (found, 1, vec![at(0), at(100)]));
+}
+
+#[test]
+fn entries_far_outside_the_hunk_fail() {
+    let file = parse_hunk_file(&build(&[code(&[0x4E75, 0x4E71])])).unwrap();
+    let entries = [4, 0x7FFF_FFFE, 0xFFFF_FFFC, 0xFFFF_FFFE, 0xFFFF_FFFF];
+    let options = ListingOptions {
+        entries: entries.map(|offset| HunkAddress { hunk: 0, offset }).into(),
+        ..Default::default()
+    };
+    let result = disassemble(&file, &options, None);
+    assert_eq!(result.failed_entries, options.entries);
+}
+
+#[test]
+fn wrong_entry_does_not_hide_the_program() {
+    // Offset 2 is inside the first instruction, and also decodes
+    let words = [0x2C78, 0x0004, 0x4EAE, 0xFFE2, 0x4E75, 0x4E71];
+    let file = parse_hunk_file(&build(&[code(&words)])).unwrap();
+    let list = |entries: Vec<HunkAddress>| {
+        let options = ListingOptions {
+            entries,
+            ..Default::default()
+        };
+        let result = disassemble(&file, &options, Some(&LvoResolver));
+        let lines = result.lines(&file, &options).into_iter();
+        let lines: Vec<_> = lines.map(|line| line.text).collect();
+        (lines, result.failed_entries)
+    };
+    let wrong = HunkAddress { hunk: 0, offset: 2 };
+    let (lines, failed) = list(vec![wrong]);
+    assert_eq!(failed, [wrong]);
+    assert_eq!(lines, list(vec![]).0);
+}
+
+#[test]
+fn entry_keeps_library_names_in_the_functions_it_calls() {
+    let words = [
+        0x49F9, 0, 0, //      00 lea     variables,a4
+        0x2C78, 0x0004, //    06 movea.l 4.w,a6
+        0x43FA, 0x0020, //    0A lea     name(pc),a1
+        0x4EAE, 0xFDD8, //    0E jsr     OpenLibrary(a6)
+        0x2940, 0x0008, //    12 move.l  d0,8(a4)
+        0x610A, //            16 bsr.s   $22
+        0x6106, //            18 bsr.s   $20
+        0x4E75, //            1A rts
+        0x6104, 0x4E75, //    1C callback: bsr.s $22; rts
+        0x4E75, //            20 rts
+        0x2C6C, 0x0008, //    22 movea.l 8(a4),a6
+        0x4EEE, 0xFFC4, //    26 jmp     -60(a6)
+        0x4E71, //            2A
+    ];
+    let mut words = words.to_vec();
+    words.extend(text("dos.library\0"));
+    let first = TestHunk {
+        relocations: &[(1, 2)],
+        ..code(&words)
+    };
+    let variables = TestHunk {
+        kind: BSS,
+        alloc: Some(4),
+        ..Default::default()
+    };
+    let file = parse_hunk_file(&build(&[first, variables])).unwrap();
+    let options = ListingOptions {
+        entries: vec![HunkAddress {
+            hunk: 0,
+            offset: 0x1C,
+        }],
+        ..Default::default()
+    };
+    let result = disassemble(&file, &options, Some(&LvoResolver));
+    let comments = result.hunks[0].rows.iter().flat_map(|row| &row.comments);
+    let comments: Vec<_> = comments.collect();
+    assert_eq!(comments, ["_LVOOpenLibrary", "_LVOOutput"]);
 }
 
 #[test]

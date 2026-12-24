@@ -12,8 +12,12 @@ pub use m68k::addressing::EffectiveAddress;
 pub use m68k::decode::decode_instruction;
 pub use m68k::instruction::{Condition, ControlRegister, Instruction, Mnemonic, Operand, Size};
 pub use m68k::variants::CpuVariant;
-pub use output::listing::{generate_listing, ListingLine, ListingOptions};
-pub use symbols::{CompositeResolver, HunkAddress, LvoResolver, SymbolResolver};
+pub use output::disassembly::{disassemble, DisassembledHunk, Disassembly, Function, Row, RowKind};
+pub use output::listing::{escape_controls, generate_listing, ListingLine, ListingOptions};
+pub use symbols::{
+    parse_symbols, CompositeResolver, HunkAddress, HunkRange, LvoResolver, SymbolResolver,
+    UserInputError, UserSymbol,
+};
 
 /// Compiles the examples in the README so they cannot go stale.
 #[cfg(doctest)]

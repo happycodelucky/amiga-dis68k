@@ -1,17 +1,15 @@
-# Amiga System Symbols (LVO Tables)
+# Amiga library offsets (LVOs)
 
-## Overview
-
-Amiga OS libraries are accessed through base pointers and negative offsets. When a program calls a library function, it uses a pattern like:
+A program calls an Amiga library through the library's base address and a negative offset:
 
 ```asm
 move.l  4.w,a6          ; Load ExecBase
 jsr     -552(a6)        ; Call OpenLibrary
 ```
 
-The negative offset `-552` corresponds to `_LVOOpenLibrary`. These Library Vector Offsets (LVOs) are standardized and can be resolved to human-readable names during disassembly.
+The offset -552 of exec.library is `_LVOOpenLibrary`. These library vector offsets (LVOs) never change, so a disassembler can turn them back into names.
 
-## Common Pattern
+A program normally opens a library, saves its base and loads it into A6 before each call:
 
 ```asm
 ; Open a library
@@ -26,17 +24,17 @@ move.l  _DOSBase,a6
 jsr     _LVOOpen(a6)        ; -30(a6) in dos.library
 ```
 
-## Library Base Tracking Heuristics
+To name a call, a disassembler has to know which library is in A6:
 
-For disassembly annotation:
-- `a6` is typically `SysBase` (ExecBase) at program start
-- `move.l $4.w,a6` loads ExecBase
-- After `jsr _LVOOpenLibrary(a6)` + `move.l d0,aX`, register `aX` holds the new library base
-- Track register assignments to resolve subsequent library calls
+- Loading the longword at address 4 gives ExecBase.
+- `OpenLibrary` returns a base in D0. The name it was called with, in A1, tells which library it is.
+- Programs often save that base in a variable, so stores and loads have to be followed too.
 
 ---
 
-## exec.library (SysBase - always at address $4)
+## exec.library
+
+Its base, ExecBase or SysBase, is stored at address 4.
 
 | Offset | Decimal | LVO Name | Description |
 |--------|---------|----------|-------------|
@@ -639,13 +637,13 @@ For disassembly annotation:
 
 ---
 
-## Notes for Implementation
+## Adding a library
 
-- LVO offsets are always **negative** and multiples of 6 (each jump table entry is 6 bytes: JMP instruction)
-- The tables above follow the vector order in the `.fd` (function definition) files. Private and reserved slots are left out. To add a library, start at its `##bias` and count 6 per entry, **including private entries**; each later `##bias` line confirms the count
-- An earlier version of these tables was wrong from exec -318, dos -168, graphics -198 and intuition -252 onwards, because slots had been skipped
-- `symbols/amiga.rs` also has gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse, datatypes, keymap, locale, the math libraries, `console.device`, `input.device`, `timer.device` and the CIA resources. They come from the same source and are not repeated here. The exception is expansion, whose `.fd` file in amitools lists the functions alphabetically from -96 and leaves out `AddDosNode`; its order comes from AROS (`rom/expansion/expansion.conf`)
-- Every library has `Open` (-6), `Close` (-12) and `Expunge` (-18). Devices add `BeginIO` (-30) and `AbortIO` (-36). Resources have none of these
+- Offsets are negative multiples of 6, because each entry is a 6-byte `jmp`.
+- The tables follow the order of the `.fd` (function definition) files and leave out private and reserved entries. To add a library, start at its `##bias` and count 6 for each entry, including the private ones. Each later `##bias` line confirms the count. Missing one entry makes every later name wrong.
+- `symbols/amiga.rs` also has gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse, datatypes, keymap, locale, the math libraries, `console.device`, `input.device`, `timer.device` and the CIA resources.
+- Take the order for expansion from AROS (`rom/expansion/expansion.conf`). The `.fd` file in amitools lists its functions alphabetically from -96 and leaves out `AddDosNode`.
+- Every library has `Open` (-6), `Close` (-12) and `Expunge` (-18). Devices add `BeginIO` (-30) and `AbortIO` (-36). Resources have none of these.
 
 ---
 

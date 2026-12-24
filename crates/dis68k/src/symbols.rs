@@ -9,6 +9,8 @@ pub(crate) mod hardware;
 pub(crate) mod labels;
 pub(crate) mod references;
 pub mod resolver;
+pub mod user;
 
 pub use references::HunkAddress;
 pub use resolver::{CompositeResolver, LvoResolver, SymbolResolver};
+pub use user::{parse_symbols, HunkRange, UserInputError, UserSymbol};

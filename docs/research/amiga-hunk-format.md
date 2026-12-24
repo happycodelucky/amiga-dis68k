@@ -1,53 +1,48 @@
-# Amiga Hunk Executable File Format
+# Amiga hunk file format
 
-## Overview
+Amiga executables, object files and link libraries use the hunk format. All values are big-endian, and everything in the file is aligned to 4 bytes (a longword).
 
-Amiga executables use the "Hunk" binary format. All multi-byte values are stored in **big-endian** byte order (Motorola 68000 native format). Data must be **longword-aligned** (4-byte) throughout the file.
+## File structure
 
-## File Structure
+The first longword tells what the file is:
 
-### Magic Numbers
-- **Loadable executables**: Begin with `0x000003F3` (HUNK_HEADER)
-- **Object code and libraries**: Begin with `0x000003E7` (HUNK_UNIT)
+- `0x000003F3` (HUNK_HEADER) starts an executable, also called a load file.
+- `0x000003E7` (HUNK_UNIT) starts an object file or library.
 
-### File Header (HUNK_HEADER)
+### File header (HUNK_HEADER)
 
-| Offset | Size | Description |
-|--------|------|-------------|
-| 0x0000 | 4 bytes | Magic value `0x000003F3` |
-| 0x0004 | 4 bytes | Library string count (typically 0) |
-| 0x0008 | 4 bytes | Number of hunks |
-| 0x000C | 4 bytes | First hunk index (typically 0) |
-| 0x0010 | 4 bytes | Last hunk index |
+In order:
 
-After the fixed header:
-1. Resident library names (null-terminated strings, terminated by empty string)
-2. Table of hunk sizes (one entry per hunk)
-3. The actual hunk data
+| Size | Description |
+|------|-------------|
+| 4 bytes | `0x000003F3` |
+| variable | Names of resident libraries, ended by a zero longword. Executables normally have none, so this is just the zero |
+| 4 bytes | Table size: the number of hunks, including those in overlays |
+| 4 bytes | First hunk number (F), normally 0 |
+| 4 bytes | Last hunk number (L) |
+| 4 bytes each | L - F + 1 hunk sizes |
 
-### Hunk Size Encoding
+The hunks follow.
 
-Each size table entry is a 32-bit value:
-- **Bits 31-30**: Memory type flags
-- **Bits 29-0**: Size in **longwords** (multiply by 4 for bytes)
+### Hunk sizes
 
-When memory flags = 3 (both bits set), an extended memory specification follows.
+In each size, bits 31-30 are memory flags and the rest is the size in longwords. Multiply by 4 for bytes. If both flags are set, another longword with the memory attributes follows.
 
-### Memory Flags
+### Memory flags
 
-| Flag | Bit | Value | Purpose |
+| Flag | Bit | Value | Meaning |
 |------|-----|-------|---------|
-| HUNKB_ADVISORY | 29 | 0x20000000 | Advisory flag (causes load failure if set) |
-| HUNKB_CHIP | 30 | 0x40000000 | Must allocate in chip memory (DMA-accessible) |
-| HUNKB_FAST | 31 | 0x80000000 | Prefer fast memory |
+| HUNKB_ADVISORY | 29 | 0x20000000 | Used in hunk types. See below |
+| HUNKB_CHIP | 30 | 0x40000000 | Needs chip memory, which the custom chips can access |
+| HUNKB_FAST | 31 | 0x80000000 | Needs fast memory |
 
-Extract memory flags: `(hunk_size & 0xC0000000) >> 29`
+Sources disagree on the advisory flag. The AROS `doshunks.h` says that a loader ignores a hunk with this flag if it does not know the type. The hunk format wiki says that loading fails. dis68k skips such hunks.
 
 ---
 
-## Hunk Types
+## Hunk types
 
-### Core Hunk Types
+### Main hunk types
 
 | Hunk Type | Decimal | Hex | Purpose |
 |-----------|---------|-----|---------|
@@ -62,10 +57,10 @@ Extract memory flags: `(hunk_size & 0xC0000000) >> 29`
 | HUNK_EXT | 1007 | 0x3EF | External references and definitions |
 | HUNK_SYMBOL | 1008 | 0x3F0 | Symbol table |
 | HUNK_DEBUG | 1009 | 0x3F1 | Debug information |
-| HUNK_END | 1010 | 0x3F2 | Hunk terminator (required) |
+| HUNK_END | 1010 | 0x3F2 | End of a hunk. Some executables leave it out |
 | HUNK_HEADER | 1011 | 0x3F3 | File header (loadable executables) |
 
-### Extended Hunk Types
+### Other hunk types
 
 | Hunk Type | Decimal | Hex | Purpose |
 |-----------|---------|-----|---------|
@@ -77,10 +72,10 @@ Extract memory flags: `(hunk_size & 0xC0000000) >> 29`
 | HUNK_LIB | 1018 | 0x3FA | Library marker |
 | HUNK_INDEX | 1019 | 0x3FB | Index hunk |
 | HUNK_RELOC32SHORT | 1020 | 0x3FC | 32-bit relocations (word offsets) |
-| HUNK_RELRELOC32 | 1021 | 0x3FD | 32-bit PC-relative (AmigaOS 2.0+) |
+| HUNK_RELRELOC32 | 1021 | 0x3FD | 32-bit PC-relative relocations |
 | HUNK_ABSRELOC16 | 1022 | 0x3FE | 16-bit absolute relocations |
 
-### PowerPC Extensions
+### PowerPC hunk types
 
 | Hunk Type | Decimal | Hex | Purpose |
 |-----------|---------|-----|---------|
@@ -91,9 +86,9 @@ Extract memory flags: `(hunk_size & 0xC0000000) >> 29`
 
 ## Relocations
 
-### HUNK_RELOC32 Structure
+### HUNK_RELOC32
 
-The most common relocation format:
+The most common kind:
 
 ```
 Loop:
@@ -104,27 +99,25 @@ Loop:
   Repeat loop
 ```
 
-**Relocation process**: For each offset in the current hunk, add the base address of the target hunk to the 32-bit value at that offset. This allows code to reference data/code in other hunks regardless of load address.
+The loader adds the address of the target hunk to the 32-bit value at each offset. Hunks can then load anywhere and still refer to each other.
 
 ### HUNK_RELOC32SHORT
 
-Same as HUNK_RELOC32 but uses **16-bit word offsets** instead of 32-bit (more compact). The count and target hunk number are also 16-bit. Padded to longword boundary at end.
+The same as HUNK_RELOC32, but the count, target hunk and offsets are 16-bit. The block is padded to a longword at the end.
 
 ### HUNK_RELRELOC32
 
-Introduced in AmigaOS V39 (2.0+). Provides **PC-relative relocations** instead of absolute, allowing more position-independent code.
+The same, but PC-relative: the loader stores the distance to the target instead of its address. In executables the count, target hunk and offsets are 16-bit.
 
 ### HUNK_DREL32, HUNK_DREL16, HUNK_DREL8
 
-**Data-relative relocations** with different offset sizes. Note: HUNK_DREL32 is **illegal in load files** (executables) and should only appear in object files.
+Data-relative relocations, for object files. In an executable, the ID of HUNK_DREL32 (`0x3F7`) means HUNK_RELOC32SHORT.
 
 ---
 
-## Symbol Tables
+## Symbol tables
 
-### HUNK_SYMBOL Structure
-
-Symbol blocks contain a series of symbol entries:
+### HUNK_SYMBOL
 
 ```
 Loop:
@@ -135,11 +128,9 @@ Loop:
   Repeat
 ```
 
-### HUNK_EXT (External References)
+### HUNK_EXT
 
-More complex than HUNK_SYMBOL, supports both definitions and references. Each entry has a type byte in the upper 8 bits of the name-length word.
-
-#### EXT Sub-types
+Holds both definitions and references, for the linker. The top 8 bits of the name-length word give the type of each entry.
 
 | Type | Value | Purpose |
 |------|-------|---------|
@@ -161,38 +152,32 @@ More complex than HUNK_SYMBOL, supports both definitions and references. Each en
 
 ---
 
-## Debug Information
-
-### HUNK_DEBUG Structure
+## Debug information
 
 ```
 Read 32-bit: Size in longwords (N)
 Read N x 4 bytes: Debug data
 ```
 
-### Common Debug Formats
+Two common formats are:
 
-**"LINE" format**: Contains filename and line number to offset mappings.
+- `LINE`: a file name, and an offset for each line number.
+- `HCLN`: HiSoft Compressed Line Numbers, written by Devpac. Each number takes 1, 2 or 4 bytes.
 
-**"HCLN" format**: Variable-length encoding (1, 2, or 4 bytes) used by Devpac assembler.
-
-As of dos.library v31, any hunk with ID > HUNK_ABSRELOC16 is treated as a debug hunk.
+According to the hunk format wiki, dos.library has treated every hunk with an ID above HUNK_ABSRELOC16 as a debug hunk since v31.
 
 ---
 
-## Overlay Hunks
+## Overlays
 
-### HUNK_OVERLAY Structure
+An overlay program saves memory by loading parts of itself only when it needs them. HUNK_OVERLAY holds:
 
-Used to reduce RAM requirements by loading program modules on-demand.
+1. The tree size: the height plus 1.
+2. Tree pointers: which overlay node is loaded at each level.
+3. A zero longword.
+4. The overlay table, with 8 longwords for each reference.
 
-**Components**:
-1. Tree Size: height + 1 (including root manager)
-2. Tree Pointers: array tracking currently-loaded overlay nodes at each level
-3. Terminator: zero longword
-4. Overlay Table: 8-longword entries describing overlay references
-
-**Overlay Table Entry (8 longwords)**:
+Each entry in the overlay table has:
 
 | Field | Purpose |
 |-------|---------|
@@ -204,23 +189,25 @@ Used to reduce RAM requirements by loading program modules on-demand.
 | SYMBOL_HUNK | Hunk containing referenced symbol |
 | SYMBOL_OFFSET | Offset within hunk (add 4 for actual address) |
 
-**Important**: Overlay executables cannot be crunched/compressed because FILE_POSITION contains absolute file offsets.
+FILE_POSITION is an offset in the file, so overlay programs cannot be crunched.
 
 ---
 
-## Parsing Algorithm
+## Reading an executable
 
-1. Read and validate magic `0x000003F3`
-2. Skip resident library names (loop reading longwords until 0)
-3. Read hunk count, first_hunk, last_hunk
-4. Read size table: for each hunk, extract upper 2 bits as memory type, lower 30 bits x 4 as byte size
-5. For each hunk in sequence, read hunk type word (mask off `0xC0000000` memory bits), then dispatch:
-   - `HUNK_CODE`/`HUNK_DATA`: read size longword, then that many longwords of data
-   - `HUNK_BSS`: read size longword, store as alloc_size with empty data
-   - `HUNK_RELOC32`: loop reading (count, target_hunk, offsets...) groups until count == 0
-   - `HUNK_SYMBOL`: loop reading (name_len_in_longs, name_bytes, value) until name_len == 0
-   - `HUNK_DEBUG`: read size, skip that many longwords
-   - `HUNK_END`: finalize the current hunk, advance to next
+1. Check that the first longword is `0x000003F3`.
+2. Skip the resident library names, up to the zero longword.
+3. Read the table size, first hunk and last hunk.
+4. Read `last - first + 1` sizes. The table size can be larger, in overlay files.
+5. For each hunk, read the type, mask it with `0x1FFFFFFF`, and then:
+   - `HUNK_CODE`, `HUNK_DATA`: read a size, then that many longwords.
+   - `HUNK_BSS`: read a size. No data follows.
+   - `HUNK_RELOC32`: read groups of a count, a target hunk and offsets, until the count is 0.
+   - `HUNK_SYMBOL`: read groups of a name length, a name and a value, until the length is 0.
+   - `HUNK_DEBUG`: read a size and skip that many longwords.
+   - `HUNK_END`: finish the hunk. If it is missing, the next CODE, DATA or BSS starts a new one.
+
+The size in the header is what the loader allocates. It can be larger than the data in the file, and the rest is zero.
 
 ---
 

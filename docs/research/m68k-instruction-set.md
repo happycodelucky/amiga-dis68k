@@ -1,22 +1,20 @@
-# Motorola 68000 Family Instruction Set Reference
+# Motorola 68000 family instruction set
 
-## Overview
-
-- Instructions are 2 to 10 bytes in length (1 to 5 words)
-- The first 16-bit word is the opcode word, specifying the operation and addressing information
-- Additional extension words provide operand details, displacements, and immediate values
-- All instructions begin on even-byte boundaries (word-aligned)
-- All values are big-endian
+- The first 16-bit word of an instruction, the opcode word, holds the operation and the addressing modes.
+- Extension words after it hold immediate values, displacements and other details.
+- Instructions are 2 to 10 bytes long on the 68000, and up to 22 bytes from the 68020.
+- Instructions start at even addresses.
+- All values are big-endian.
 
 ---
 
-## Instruction Encoding
+## Instruction encoding
 
-### Opcode Word Structure
+### Opcode word
 
-The first word determines the instruction. Bits 15-12 provide the primary grouping:
+Bits 15-12 divide the instructions into groups:
 
-| Bits 15-12 | Hex | Primary Instructions |
+| Bits 15-12 | Hex | Instructions |
 |------------|-----|---------------------|
 | 0000 | 0 | ORI, ANDI, SUBI, ADDI, EORI, CMPI, BTST/BCHG/BCLR/BSET (static bit#), MOVEP, CMP2, CHK2, CAS, CAS2 |
 | 0001 | 1 | MOVE.B |
@@ -35,27 +33,23 @@ The first word determines the instruction. Bits 15-12 provide the primary groupi
 | 1110 | E | Shift/Rotate (ASL, ASR, LSL, LSR, ROL, ROR, ROXL, ROXR), Bit field (68020+) |
 | 1111 | F | Coprocessor / F-line (FPU, MMU) |
 
-### Decoding Strategy
+### Matching instructions
 
-Table-driven approach using mask/signature pairs:
+Instructions can be recognised with pairs of a mask and a signature:
 
 ```
 (opcode & mask) == signature
 ```
 
-Two-level dispatch recommended:
-1. Switch on bits 15-12 to select one of 16 instruction groups
-2. Linear scan within the group using mask/signature entries
-3. Table ordered most-specific to least-specific masks
-4. First match wins
+Switch on bits 15-12 first. Within a group, try the masks with the most bits set first, because some instructions use encodings that a wider pattern would also match.
 
 ---
 
-## Addressing Modes
+## Addressing modes
 
-The 68000 has 14 addressing modes encoded using 6 bits: a 3-bit Mode field and a 3-bit Register field.
+### Effective address encoding
 
-### Effective Address Encoding
+An effective address takes 6 bits, 3 for the mode and 3 for the register:
 
 | Mode | Register | Addressing Mode | Syntax | Extension Words |
 |------|----------|----------------|--------|----------------|
@@ -72,28 +66,28 @@ The 68000 has 14 addressing modes encoded using 6 bits: a 3-bit Mode field and a
 | 111 | 011 | PC Relative with Index | d8(PC,Xn) | 1+ |
 | 111 | 100 | Immediate | #xxx | 1-2 |
 
-### Extension Word Details
+### Extension words
 
-- **Immediate mode**: 1 extension word for byte/word, 2 for longword
-- **Displacement modes**: 1 word for 16-bit signed displacement
-- **Index modes (basic)**: 1 word encoding index register, size, and 8-bit signed displacement
-- **Absolute short**: 1 word, sign-extended to 32 bits
-- **Absolute long**: 2 words
+- Immediate mode: 1 extension word for byte/word, 2 for longword
+- Displacement modes: 1 word for 16-bit signed displacement
+- Index modes (basic): 1 word encoding index register, size, and 8-bit signed displacement
+- Absolute short: 1 word, sign-extended to 32 bits
+- Absolute long: 2 words
 
-### Brief Extension Word Format (Mode 110, 111/011)
+### Brief extension word (modes 110 and 111/011)
 
 ```
 Bit 15:    D/A (0=Data register, 1=Address register)
 Bits 14-12: Index register number
 Bit 11:    W/L (0=Word index, 1=Long index)
-Bits 10-8:  Scale (68020+: 00=x1, 01=x2, 10=x4, 11=x8; always 00 on 68000)
+Bits 10-9:  Scale (68020+: 00=x1, 01=x2, 10=x4, 11=x8; always 00 on 68000)
 Bit 8:     0 for brief format (68020+: 1 for full extension word)
 Bits 7-0:  8-bit signed displacement
 ```
 
-### Full Extension Word (68020+ only)
+### Full extension word (68020 and later)
 
-When bit 8 of the extension word is 1, this is a full extension word with much richer addressing:
+If bit 8 is 1, the extension word has this format:
 
 ```
 Bit 15:    D/A
@@ -108,31 +102,22 @@ Bit 3:     0
 Bits 2-0:  I/IS (Index/Indirect Selection)
 ```
 
-This enables:
-- **Base displacement**: `(bd,An)` or `(bd,An,Xn)` with word or longword displacement
-- **Memory indirect pre-indexed**: `([bd,An,Xn],od)`
-- **Memory indirect post-indexed**: `([bd,An],Xn,od)`
+It gives these addressing modes:
+
+- Base displacement: `(bd,An)` or `(bd,An,Xn)` with word or longword displacement
+- Memory indirect, pre-indexed: `([bd,An,Xn],od)`
+- Memory indirect, post-indexed: `([bd,An],Xn,od)`
 
 ---
 
-## Register Set
+## Registers
 
-### Data Registers (D0-D7)
-- Eight 32-bit general-purpose data registers
-- Used for arithmetic, logic, and bit operations
-- Accessible as byte (.B bits 0-7), word (.W bits 0-15), or longword (.L bits 0-31)
+- D0-D7 are 32-bit data registers, for arithmetic, logic and bit operations. An instruction can use the low byte (`.B`), the low word (`.W`) or the whole register (`.L`).
+- A0-A6 are 32-bit address registers. Operations on them are always word or longword.
+- A7 is the stack pointer (SP). There are two: the user stack pointer (USP) and the supervisor stack pointer (SSP).
+- PC is the program counter. It has 32 bits, of which the 68000 uses 24.
 
-### Address Registers (A0-A7)
-- Seven general-purpose address registers (A0-A6)
-- A7 is the Stack Pointer (SP)
-- Two A7 registers: User Stack Pointer (USP) and Supervisor Stack Pointer (SSP)
-- Operations on address registers are always word or longword (never byte)
-
-### Program Counter (PC)
-- 32-bit register (only 24 bits used on 68000)
-- Points to current instruction
-
-### Status Register (SR) - 16 bits
+### Status register (SR)
 
 ```
 Bit 15:   T1 (Trace)
@@ -148,13 +133,13 @@ Bit 1:    V (Overflow)
 Bit 0:    C (Carry)
 ```
 
-Lower byte (bits 7-0) is the **Condition Code Register (CCR)** - accessible in user mode.
+The low byte is the condition code register (CCR), which programs can use in user mode.
 
 ---
 
-## Condition Codes
+## Condition codes
 
-Used by Bcc, DBcc, Scc, and TRAPcc instructions:
+Bcc, DBcc, Scc and TRAPcc use these:
 
 | Code | Bits | Mnemonic | Condition | Test |
 |------|------|----------|-----------|------|
@@ -177,120 +162,119 @@ Used by Bcc, DBcc, Scc, and TRAPcc instructions:
 
 ---
 
-## Key Instruction Groups
+## Instructions by purpose
 
-### Data Movement
-- **MOVE** - Move data between locations (most used instruction)
-- **MOVEA** - Move to address register
-- **MOVEQ** - Move quick (8-bit immediate to data register, sign-extended to 32 bits)
-- **MOVEM** - Move multiple registers (save/restore register sets)
-- **MOVEP** - Move peripheral (alternating bytes for 8-bit I/O)
-- **LEA** - Load effective address (compute address into An)
-- **PEA** - Push effective address onto stack
-- **EXG** - Exchange two registers
-- **SWAP** - Swap upper and lower words of a data register
+### Data movement
+- MOVE - Move data between locations
+- MOVEA - Move to address register
+- MOVEQ - Move quick (8-bit immediate to data register, sign-extended to 32 bits)
+- MOVEM - Move multiple registers (save/restore register sets)
+- MOVEP - Move peripheral (alternating bytes for 8-bit I/O)
+- LEA - Load effective address (compute address into An)
+- PEA - Push effective address onto stack
+- EXG - Exchange two registers
+- SWAP - Swap upper and lower words of a data register
 
 ### Arithmetic
-- **ADD/ADDA/ADDI/ADDQ/ADDX** - Addition variants
-- **SUB/SUBA/SUBI/SUBQ/SUBX** - Subtraction variants
-- **MULS/MULU** - Signed/unsigned multiply (16x16->32; 68020+: 32x32->32 or 32x32->64)
-- **DIVS/DIVU** - Signed/unsigned divide (32/16->16q:16r; 68020+: 64/32->32)
-- **NEG/NEGX** - Negate / negate with extend
-- **EXT** - Sign extend (byte->word, word->long; 68020+: byte->long via EXTB.L)
-- **CLR** - Clear (set to zero)
-- **CMP/CMPA/CMPI/CMPM** - Compare variants
-- **TST** - Test (compare against zero)
+- ADD/ADDA/ADDI/ADDQ/ADDX - Addition variants
+- SUB/SUBA/SUBI/SUBQ/SUBX - Subtraction variants
+- MULS/MULU - Signed/unsigned multiply (16x16->32; 68020+: 32x32->32 or 32x32->64)
+- DIVS/DIVU - Signed/unsigned divide (32/16->16q:16r; 68020+: 64/32->32)
+- NEG/NEGX - Negate / negate with extend
+- EXT - Sign extend (byte->word, word->long; 68020+: byte->long via EXTB.L)
+- CLR - Clear (set to zero)
+- CMP/CMPA/CMPI/CMPM - Compare variants
+- TST - Test (compare against zero)
 
 ### Logic
-- **AND/ANDI** - Bitwise AND
-- **OR/ORI** - Bitwise OR
-- **EOR/EORI** - Bitwise Exclusive OR
-- **NOT** - Bitwise complement
+- AND/ANDI - Bitwise AND
+- OR/ORI - Bitwise OR
+- EOR/EORI - Bitwise Exclusive OR
+- NOT - Bitwise complement
 
-### Shifts and Rotates
-- **LSL/LSR** - Logical shift left/right (zero fill)
-- **ASL/ASR** - Arithmetic shift left/right (sign-preserving right shift)
-- **ROL/ROR** - Rotate left/right
-- **ROXL/ROXR** - Rotate through extend bit
+### Shifts and rotates
+- LSL/LSR - Logical shift left/right (zero fill)
+- ASL/ASR - Arithmetic shift left/right (sign-preserving right shift)
+- ROL/ROR - Rotate left/right
+- ROXL/ROXR - Rotate through extend bit
 
-### Bit Manipulation
-- **BTST** - Test a bit (sets Z flag)
-- **BSET** - Test and set a bit
-- **BCLR** - Test and clear a bit
-- **BCHG** - Test and change (toggle) a bit
+### Bits
+- BTST - Test a bit (sets Z flag)
+- BSET - Test and set a bit
+- BCLR - Test and clear a bit
+- BCHG - Test and change (toggle) a bit
 
-### BCD (Binary Coded Decimal)
-- **ABCD** - Add BCD with extend
-- **SBCD** - Subtract BCD with extend
-- **NBCD** - Negate BCD
+### Binary-coded decimal (BCD)
+- ABCD - Add BCD with extend
+- SBCD - Subtract BCD with extend
+- NBCD - Negate BCD
 
-### Program Control
-- **BRA** - Branch always (PC-relative)
-- **BSR** - Branch to subroutine (PC-relative)
-- **Bcc** - Conditional branch (14 conditions)
-- **DBcc** - Decrement and branch (loop primitive)
-- **JMP** - Jump (absolute)
-- **JSR** - Jump to subroutine (absolute)
-- **RTS** - Return from subroutine
-- **RTE** - Return from exception (privileged)
-- **RTR** - Return and restore condition codes
-- **Scc** - Set byte conditionally (0xFF or 0x00)
+### Program control
+- BRA - Branch always (PC-relative)
+- BSR - Branch to subroutine (PC-relative)
+- Bcc - Conditional branch (14 conditions)
+- DBcc - Decrement and branch (loop primitive)
+- JMP - Jump (absolute)
+- JSR - Jump to subroutine (absolute)
+- RTS - Return from subroutine
+- RTE - Return from exception (privileged)
+- RTR - Return and restore condition codes
+- Scc - Set byte conditionally (0xFF or 0x00)
 
-### System Control
-- **TRAP #n** - Software interrupt (vectors 32-47)
-- **CHK** - Check register against bounds (trap on out of range)
-- **TAS** - Test and set (atomic read-modify-write)
-- **STOP** - Halt processor (privileged)
-- **RESET** - Reset external devices (privileged)
-- **LINK/UNLK** - Stack frame management
-- **MOVE to/from SR** - Status register access (privileged for full SR)
-- **MOVE to/from CCR** - Condition code register access
-- **MOVE USP** - User stack pointer access (privileged)
-- **ILLEGAL** - Illegal instruction trap
-- **NOP** - No operation
-- **TRAPV** - Trap on overflow
+### System control
+- TRAP #n - Software interrupt (vectors 32-47)
+- CHK - Check register against bounds (trap on out of range)
+- TAS - Test and set (atomic read-modify-write)
+- STOP - Halt processor (privileged)
+- RESET - Reset external devices (privileged)
+- LINK/UNLK - Stack frame management
+- MOVE to/from SR - Status register access (privileged for full SR)
+- MOVE to/from CCR - Condition code register access
+- MOVE USP - User stack pointer access (privileged)
+- ILLEGAL - Illegal instruction trap
+- NOP - No operation
+- TRAPV - Trap on overflow
 
 ---
 
-## CPU Variant Differences
+## Differences between CPUs
 
-### 68000 (Base)
+### 68000
 - 16-bit external data bus, 24-bit address bus
-- No virtual memory support
-- All base instructions
+- No virtual memory
 
 ### 68010
-- Virtual memory support (instruction continuation after page fault)
-- MOVE from SR made privileged (security fix)
-- Added instructions:
-  - **RTD** - Return and deallocate (RTS + adjust stack)
-  - **MOVEC** - Move to/from control register
-  - **MOVES** - Move to/from address space
+- Virtual memory: an instruction can continue after a page fault
+- MOVE from SR is privileged
+- New instructions:
+  - RTD - Return and deallocate (RTS + adjust stack)
+  - MOVEC - Move to/from control register
+  - MOVES - Move to/from address space
 
 ### 68020
-- Full 32-bit data and address buses
+- 32-bit data and address buses
 - Instruction cache (256 bytes)
 - Coprocessor interface
-- Added instructions:
-  - **MULS.L/MULU.L** - 32x32->64 multiply
-  - **DIVS.L/DIVU.L** - 64/32->32 divide
-  - **EXTB.L** - Sign extend byte to longword
-  - **Bit field operations**: BFCHG, BFCLR, BFEXTS, BFEXTU, BFFFO, BFINS, BFSET, BFTST
-  - **CAS/CAS2** - Compare and swap (atomic, for multiprocessing)
-  - **CHK2/CMP2** - Check/compare against bounds pair
-  - **PACK/UNPK** - BCD pack/unpack
-  - **TRAPcc** - Trap on condition
-  - **CALLM/RTM** - Module call/return (removed in 68040)
-  - **LINK.L** - Link with 32-bit displacement
-- Enhanced addressing modes:
+- New instructions:
+  - MULS.L/MULU.L - 32x32->64 multiply
+  - DIVS.L/DIVU.L - 64/32->32 divide
+  - EXTB.L - Sign extend byte to longword
+  - Bit field operations: BFCHG, BFCLR, BFEXTS, BFEXTU, BFFFO, BFINS, BFSET, BFTST
+  - CAS/CAS2 - Compare and swap (atomic, for multiprocessing)
+  - CHK2/CMP2 - Check/compare against bounds pair
+  - PACK/UNPK - BCD pack/unpack
+  - TRAPcc - Trap on condition
+  - CALLM/RTM - Module call/return (68020 only)
+  - LINK.L - Link with 32-bit displacement
+- New addressing modes and displacements:
   - Scaled index (x1, x2, x4, x8)
   - Base displacement (word or longword)
   - Memory indirect with pre/post-indexing
   - 32-bit branch displacements
 
-#### Bit Field Instruction Encoding
+#### Bit field instructions
 
-All bit field instructions share group E with size_bits=11:
+They are in group E, with bits 7-6 set to 11:
 ```
 Opcode word: 1110_xxxx_11_mmm_rrr
              ^^^^                    Group E
@@ -301,16 +285,16 @@ Opcode word: 1110_xxxx_11_mmm_rrr
 
 | Instruction | Bits 15-6 | Base Opcode | Has Dn? | Dn is |
 |-------------|-----------|-------------|---------|-------|
-| BFTST       | 1110_1000_11 | 0xE8C0 | No  | — |
+| BFTST       | 1110_1000_11 | 0xE8C0 | No  | |
 | BFEXTU      | 1110_1001_11 | 0xE9C0 | Yes | Destination |
-| BFCHG       | 1110_1010_11 | 0xEAC0 | No  | — |
+| BFCHG       | 1110_1010_11 | 0xEAC0 | No  | |
 | BFEXTS      | 1110_1011_11 | 0xEBC0 | Yes | Destination |
-| BFCLR       | 1110_1100_11 | 0xECC0 | No  | — |
+| BFCLR       | 1110_1100_11 | 0xECC0 | No  | |
 | BFFFO       | 1110_1101_11 | 0xEDC0 | Yes | Destination |
-| BFSET       | 1110_1110_11 | 0xEEC0 | No  | — |
+| BFSET       | 1110_1110_11 | 0xEEC0 | No  | |
 | BFINS       | 1110_1111_11 | 0xEFC0 | Yes | Source |
 
-Extension word format:
+The extension word:
 ```
 Bit 15-12: Dn register (for BFEXTU/BFEXTS/BFFFO/BFINS)
 Bit 11:    Do (0=immediate offset, 1=register offset)
@@ -319,32 +303,26 @@ Bit 5:     Dw (0=immediate width, 1=register width)
 Bit 4-0:   Width (immediate 0-31, where 0 encodes 32, or register 0-7 in bits 2-0)
 ```
 
-Key: memory shift/rotate uses bits 11-9 for type (0-3), bit field uses bit 11=1.
+Shifts and rotates in memory also have bits 7-6 set to 11, but bit 11 is 0 for them.
 
 ### 68030
-- On-chip MMU and dual caches (data + instruction)
-- Same instruction set as 68020
-- Minor: PFLUSHA added for MMU
+- MMU, and separate data and instruction caches
+- Same integer instructions as the 68020, without CALLM and RTM
+- New MMU instructions, such as PFLUSHA
 
 ### 68040
-- Integrated FPU
-- Dual integer pipelines
-- Hardware-implemented MOVE16
-- Removed: CALLM, RTM
-- Added: CINV, CPUSH (cache control)
-- Some instructions execute differently (CLR does single write vs read-then-write)
+- Built-in FPU
+- New instructions: MOVE16, and CINV and CPUSH for the caches
+- CLR writes once, without reading first
 
 ### 68060
-- Superscalar architecture (two integer pipelines)
-- Branch prediction
-- Some complex instructions trapped to software emulation for performance
-- Further instruction removals (emulated in software)
+
+- Two integer pipelines and branch prediction
+- Some instructions, such as MOVEP, are no longer in hardware. They cause an exception, and software emulates them
 
 ---
 
-## MOVE Instruction Encoding Example
-
-The MOVE instruction demonstrates the general encoding pattern:
+## MOVE encoding
 
 ```
 Bits 15-14: 00 (MOVE identifier)
@@ -355,24 +333,15 @@ Bits 5-3:   Source Mode
 Bits 2-0:   Source Register
 ```
 
-Note: For MOVE, the destination EA field has register and mode in **reversed** order compared to the source EA field. This is unique to MOVE.
+The register and mode of the destination are the other way round from the source. Only MOVE does this.
 
 ---
 
-## Variable-Length Instruction Decoding
+## Instruction length
 
-### Algorithm
+An instruction is the opcode word plus the extension words of its operands. Work out the addressing modes and operand size from the opcode word, then read the extension words in order.
 
-1. Read the first word (16-bit big-endian) at PC
-2. Decode instruction type using bit pattern matching
-3. Determine operand sizes and addressing modes from opcode bits
-4. Calculate extension words needed based on addressing modes
-5. Read additional words as needed
-6. Total instruction length = 1 opcode word + extension words
-
-### Extension Word Counts by EA Mode
-
-| EA Mode | Extension Words |
+| Addressing mode | Extension Words |
 |---------|----------------|
 | Dn, An | 0 |
 | (An), (An)+, -(An) | 0 |
@@ -388,24 +357,24 @@ Note: For MOVE, the destination EA field has register and mode in **reversed** o
 
 ## References
 
-### Official Documentation
+### Manuals
 - [Motorola M68000 Family Programmer's Reference Manual (PDF)](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf)
 - [MC68000 User's Manual (PDF)](https://www.nxp.com/docs/en/reference-manual/MC68000UM.pdf)
 - [M68000PRM on Internet Archive](https://archive.org/details/M68000PRM)
 
-### Opcode Tables
+### Opcode tables
 - [M68k Opcodes v2.3 (PDF)](http://goldencrystal.free.fr/M68kOpcodes-v2.3.pdf)
 - [68000 Instruction Set Summary](https://nguillaumin.github.io/perihelion-m68k-tutorials/appendixes/m68k-instruction-set.txt)
 
-### Tutorials and Guides
+### Tutorials
 - [MarkeyJester's 68k Tutorial](https://mrjester.hapisan.com/04_MC68/)
 - [The Digital Cat - Motorola 68000 Addressing Modes](https://www.thedigitalcatonline.com/blog/2019/03/04/motorola-68000-addressing-modes/)
 - [68000 Assembly - Wikibooks](https://en.wikibooks.org/wiki/68000_Assembly)
 
-### Reference Implementations
-- [Musashi (C)](https://github.com/kstenerud/Musashi) - comprehensive emulator/disassembler, used in MAME
+### Other implementations
+- [Musashi (C)](https://github.com/kstenerud/Musashi) - emulator and disassembler, used in MAME
 - [m68000 Rust crate](https://crates.io/crates/m68000) - requires nightly Rust
 - [resrc4 (Rust)](https://github.com/rolsen74/resrc4) - Amiga hunk disassembler
 - [dis68k (C)](https://github.com/TomHarte/dis68k)
 - [m68k-disasm (C)](https://github.com/Oxore/m68k-disasm)
-- [BSVC decode.cpp (C++)](https://github.com/BSVC/bsvc/blob/master/src/M68k/sim68000/decode.cpp) - educational table-driven decoder
+- [BSVC decode.cpp (C++)](https://github.com/BSVC/bsvc/blob/master/src/M68k/sim68000/decode.cpp) - table-driven decoder
