@@ -1,16 +1,14 @@
-# CLAUDE.md — Project Instructions for dis68k
+# dis68k project instructions
 
-## What This Project Is
+A disassembler for Amiga 68k executables, written in Rust. It reads hunk-format files and prints Motorola 68000 assembly. The workspace has a library crate (`dis68k`) and a command-line program (`dis68k-cli`).
 
-An Amiga 68k binary executable disassembler written in Rust. It reads Amiga hunk-format executables and produces human-readable Motorola 68000 assembly output. Structured as a workspace with a library crate (`dis68k`) and a CLI binary (`dis68k-cli`).
+## Rules
 
-## Key Constraints
+- The library does no I/O. It takes `&[u8]` only: no `std::fs`, `std::io::Read` or `std::net`. This keeps it usable from WebAssembly.
+- Amiga files are big-endian. Read them with `from_be_bytes()`.
+- Before committing, `cargo test`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check` must all pass. CI runs the same checks plus a WASM build.
 
-- **Library must have no I/O** — `dis68k` takes `&[u8]` input only. No `std::fs`, no `std::io::Read`, no `std::net`. This is intentional for future WASM targeting.
-- **Big-endian everywhere** — Amiga/68k is big-endian. All binary parsing uses explicit `from_be_bytes()` / `to_be_bytes()`.
-- **Before committing** — `cargo test`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check` must all pass. CI runs the same checks plus a WASM build.
-
-## Project Structure
+## Project structure
 
 ```
 crates/dis68k/src/
@@ -22,7 +20,7 @@ crates/dis68k/src/
     error.rs        — HunkError (no std::io dependency)
   m68k/             — 68k instruction decoder
     instruction.rs  — Instruction, Operand, Mnemonic, Size, Condition
-    addressing.rs   — EffectiveAddress enum (14 addressing modes)
+    addressing.rs   — EffectiveAddress enum
     decode.rs       — decode_instruction() with two-level dispatch
     registers.rs    — which registers an instruction changes
     variants.rs     — CpuVariant enum
@@ -48,26 +46,27 @@ crates/dis68k-cli/src/
   main.rs           — clap args, file I/O, output routing
 ```
 
-## Implementation Plan
+## Plan
 
-`docs/TASKS.md` is the working plan: what is done, what is next, and the known gaps. Tick off tasks there as they are finished.
+`docs/TASKS.md` lists what is done, what is next and the known gaps. Tick tasks off there when they are finished.
 
-## Critical Technical Details
+## Easy to get wrong
 
-Read `docs/IMPLEMENTATION_NOTES.md` for detailed technical gotchas. The most important ones:
+`docs/IMPLEMENTATION_NOTES.md` has the details.
 
-1. **MOVE destination EA is reversed** — bits 11-9=register, 8-6=mode (opposite of source EA). See `decode_move()` in `decode.rs`.
-2. **Hunk type masking** — always `& 0x1FFFFFFF` (`hunk_ids::ID_MASK`) before comparing to hunk type constants (bit 30 = chip, bit 31 = fast, bit 29 = advisory).
-3. **Branch displacement** — target = `instruction_address + 2 + displacement` (PC already advanced past opcode word).
-4. **ADDQ/SUBQ and shift counts** — a 3-bit data value of 0 means 8, not 0.
-5. **MOVEM register list** — bit order reverses for predecrement mode `-(An)`.
+1. The destination of MOVE is reversed: bits 11-9 are the register and 8-6 the mode. See `decode_move()` in `decode.rs`.
+2. Mask hunk types with `0x1FFFFFFF` (`hunk_ids::ID_MASK`) before comparing them. Bit 30 is chip, bit 31 is fast and bit 29 is advisory.
+3. A branch goes to `instruction_address + 2 + displacement`.
+4. In ADDQ, SUBQ and shift counts, a 3-bit value of 0 means 8.
+5. The bits of a MOVEM register list are in reverse order for `-(An)`.
 
-## Research Documents
+## Reference
 
-Detailed reference material in `docs/research/`:
-- `amiga-hunk-format.md` — complete hunk file format spec
-- `m68k-instruction-set.md` — 68k instruction encoding, all EA modes, CPU variants
-- `amiga-system-symbols.md` — Amiga OS LVO tables (exec, dos, intuition, graphics)
+In `docs/research/`:
+
+- `amiga-hunk-format.md`: the hunk file format
+- `m68k-instruction-set.md`: 68k encodings, addressing modes and differences between CPUs
+- `amiga-system-symbols.md`: LVO tables for exec, dos, intuition and graphics
 
 ## Commands
 
@@ -78,7 +77,7 @@ cargo run -p dis68k-cli -- <file>              # disassemble
 cargo run -p dis68k-cli -- --hunk-info <file>  # inspect hunk structure
 ```
 
-## Test Fixtures
+## Test fixtures
 
 - `test_startup.exe` and `test_sample.exe` are assembled by hand in `crates/dis68k/tests/snapshots.rs`, which also checks their listings against `tests/snapshots/`. `crates/dis68k-cli/tests/cli.rs` does the same for JSON. After an intended output change run `UPDATE_SNAPSHOTS=1 cargo test` and review the diff
 - `test_multi_hunk.exe` is DMS, a third-party program. No test uses it; its redistribution rights are unconfirmed
