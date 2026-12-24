@@ -51,7 +51,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn read_bytes(&mut self, n: usize) -> Result<&'a [u8], HunkError> {
-        if self.pos + n > self.data.len() {
+        if n > self.remaining() {
             return Err(HunkError::TooShort {
                 offset: self.pos,
                 needed: n,
@@ -64,7 +64,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn skip(&mut self, n: usize) -> Result<(), HunkError> {
-        if self.pos + n > self.data.len() {
+        if n > self.remaining() {
             return Err(HunkError::TooShort {
                 offset: self.pos,
                 needed: n,
@@ -113,6 +113,14 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Convert a longword count from the file to bytes.
+///
+/// Saturates so that a corrupt count fails the next bounds check instead of
+/// wrapping on 32-bit targets such as WASM.
+fn longs_to_bytes(longs: u32) -> usize {
+    (longs as usize).saturating_mul(4)
+}
+
 /// Parse a complete Amiga hunk executable from raw bytes.
 ///
 /// This is the main entry point for the hunk parser. It expects the
@@ -146,28 +154,37 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             break;
         }
         // Skip the string data
-        cursor.skip((name_len as usize) * 4)?;
+        cursor.skip(longs_to_bytes(name_len))?;
     }
 
-    // Read hunk table
-    let num_hunks = cursor.read_u32_be()? as usize;
-    if num_hunks > 65536 {
+    // Size of the loader's hunk table. This can exceed the number of hunks
+    // described here, because it also covers hunks in overlays.
+    let table_size = cursor.read_u32_be()?;
+    if table_size > 65536 {
         return Err(HunkError::InvalidValue {
             context: "hunk count > 65536",
-            value: num_hunks as u32,
+            value: table_size,
         });
     }
 
     let first_hunk = cursor.read_u32_be()?;
     let last_hunk = cursor.read_u32_be()?;
+    if last_hunk < first_hunk || last_hunk - first_hunk >= 65536 {
+        return Err(HunkError::InvalidValue {
+            context: "last hunk number",
+            value: last_hunk,
+        });
+    }
+    let num_hunks = (last_hunk - first_hunk) as usize + 1;
 
     // Read the size table: one entry per hunk
-    let mut hunk_sizes = Vec::with_capacity(num_hunks);
-    let mut hunk_mem_types = Vec::with_capacity(num_hunks);
+    // (not preallocated: the count is untrusted)
+    let mut hunk_sizes = Vec::new();
+    let mut hunk_mem_types = Vec::new();
     for _ in 0..num_hunks {
         let size_word = cursor.read_u32_be()?;
         let mem_type = MemoryType::from_flags(size_word);
-        let size_longs = size_word & 0x3FFFFFFF;
+        let size_longs = size_word & hunk_ids::ID_MASK;
         let size_bytes = size_longs * 4;
 
         // If extended memory type (both bits set), read the additional spec word
@@ -180,39 +197,48 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
     }
 
     // --- Parse the hunk content ---
-    let mut hunks: Vec<Hunk> = Vec::with_capacity(num_hunks);
-    let mut current_hunk_idx: usize = 0;
+    let mut hunks: Vec<Hunk> = Vec::new();
+    let mut warnings = Vec::new();
+    // True between a content hunk and its HUNK_END
+    let mut hunk_open = false;
+    // A HUNK_NAME waiting for the content hunk it names
+    let mut pending_name: Option<String> = None;
 
-    // Use loop with explicit break conditions instead of just while
-    loop {
-        if cursor.is_eof() {
-            break;
-        }
-
-        // Peek or read next word. If we have parsed all expected hunks,
-        // we should expect EOF or handle extra data (overlay? debug?).
-        // For now, if we've reached the count, we stop unless there's more.
-        // But the standard format is strictly sequential.
-
-        // If we are about to read a hunk type but have already fulfilled the count?
-        // Some linkers might append debug info or overlay.
-        // We'll stick to the loop condition but check consistency at the end.
-
+    while !cursor.is_eof() {
         let type_word = match cursor.read_u32_be() {
             Ok(w) => w,
-            Err(_) => break, // EOF handled gracefully if between hunks
+            Err(_) => break, // Fewer than 4 trailing bytes
         };
+        let type_offset = cursor.position() - 4;
 
         let mem_flags = MemoryType::from_flags(type_word);
-        let hunk_type = HunkType::from_raw(type_word).ok_or(HunkError::UnknownHunkType {
-            raw: type_word,
-            offset: cursor.position() - 4,
-        })?;
+        let Some(hunk_type) = HunkType::from_raw(type_word) else {
+            // Advisory hunks, and IDs newer than the ones we know, have the
+            // same layout as HUNK_DEBUG so that loaders can skip them.
+            let is_skippable = (type_word & hunk_ids::ADVISORY_FLAG) != 0
+                || (type_word & hunk_ids::ID_MASK) > hunk_ids::HUNK_ABSRELOC16;
+            if !is_skippable {
+                return Err(HunkError::UnknownHunkType {
+                    raw: type_word,
+                    offset: type_offset,
+                });
+            }
+            let longs = cursor.read_u32_be()?;
+            cursor.skip(longs_to_bytes(longs))?;
+            warnings.push(HunkWarning::SkippedUnknownHunk {
+                raw: type_word,
+                offset: type_offset,
+            });
+            continue;
+        };
+
+        // A content hunk always starts a new hunk, even if the previous one
+        // has no HUNK_END. The loader accepts that and some files rely on it.
+        let current_hunk_idx = hunks.len();
 
         match hunk_type {
             HunkType::Code | HunkType::Data => {
-                let data_longs = cursor.read_u32_be()? as usize;
-                let data_bytes = data_longs * 4;
+                let data_bytes = longs_to_bytes(cursor.read_u32_be()?);
                 let content = cursor.read_bytes(data_bytes)?.to_vec();
 
                 let alloc_size = if current_hunk_idx < hunk_sizes.len() {
@@ -233,16 +259,17 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
                 };
 
                 hunks.push(Hunk {
-                    index: current_hunk_idx,
+                    index: first_hunk as usize + current_hunk_idx,
                     hunk_type,
                     memory_type,
                     alloc_size,
                     data: content,
                     relocations: Vec::new(),
                     symbols: Vec::new(),
-                    name: None,
+                    name: pending_name.take(),
                     debug_data: None,
                 });
+                hunk_open = true;
             }
 
             HunkType::Bss => {
@@ -250,7 +277,7 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
                 let alloc_size = if current_hunk_idx < hunk_sizes.len() {
                     hunk_sizes[current_hunk_idx]
                 } else {
-                    bss_longs * 4
+                    bss_longs.saturating_mul(4)
                 };
 
                 let memory_type = if current_hunk_idx < hunk_mem_types.len() {
@@ -264,24 +291,31 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
                 };
 
                 hunks.push(Hunk {
-                    index: current_hunk_idx,
+                    index: first_hunk as usize + current_hunk_idx,
                     hunk_type,
                     memory_type,
                     alloc_size,
                     data: Vec::new(),
                     relocations: Vec::new(),
                     symbols: Vec::new(),
-                    name: None,
+                    name: pending_name.take(),
                     debug_data: None,
                 });
+                hunk_open = true;
             }
 
             HunkType::Reloc32 => {
                 parse_reloc32(&mut cursor, &mut hunks)?;
             }
 
-            HunkType::Reloc32Short => {
+            // In an executable, 0x3F7 is RELOC32SHORT under another number
+            HunkType::Reloc32Short | HunkType::DReloc32 => {
                 parse_reloc32_short(&mut cursor, &mut hunks)?;
+            }
+
+            // PC-relative relocations use the same 16-bit layout in executables
+            HunkType::RelReloc32 => {
+                parse_reloc32_short(&mut cursor, &mut [])?;
             }
 
             HunkType::Symbol => {
@@ -289,8 +323,7 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             HunkType::Debug => {
-                let debug_longs = cursor.read_u32_be()? as usize;
-                let debug_bytes = debug_longs * 4;
+                let debug_bytes = longs_to_bytes(cursor.read_u32_be()?);
                 let debug_data = cursor.read_bytes(debug_bytes)?.to_vec();
                 if let Some(hunk) = hunks.last_mut() {
                     hunk.debug_data = Some(debug_data);
@@ -298,24 +331,21 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             HunkType::End => {
-                current_hunk_idx += 1;
+                hunk_open = false;
                 // If we've parsed all hunks, we can stop
-                if current_hunk_idx >= num_hunks {
+                if hunks.len() >= num_hunks {
                     break;
                 }
             }
 
             HunkType::Name => {
                 let name = cursor.read_amiga_string()?;
-                // The name applies to the next content hunk, or the
-                // current one if it already exists
-                if let Some(hunk) = hunks.last_mut() {
-                    if hunk.index == current_hunk_idx {
-                        hunk.name = Some(name);
-                    }
+                // Names normally come before the hunk they describe, but
+                // accept one inside a hunk that has no name yet.
+                match hunks.last_mut() {
+                    Some(hunk) if hunk_open && hunk.name.is_none() => hunk.name = Some(name),
+                    _ => pending_name = Some(name),
                 }
-                // If the name came before the content hunk, we'll need
-                // to attach it after — for now we skip that case.
             }
 
             HunkType::Ext => {
@@ -324,10 +354,8 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             // Relocation types we'll handle later — skip their data
-            HunkType::RelReloc32
-            | HunkType::RelReloc16
+            HunkType::RelReloc16
             | HunkType::RelReloc8
-            | HunkType::DReloc32
             | HunkType::DReloc16
             | HunkType::DReloc8
             | HunkType::AbsReloc16 => {
@@ -363,11 +391,46 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
         });
     }
 
+    check_relocations(&hunks, first_hunk, last_hunk, &mut warnings);
+
     Ok(HunkFile {
         hunks,
         first_hunk,
         last_hunk,
+        warnings,
     })
+}
+
+/// Report relocations that point outside their hunk or at a missing hunk.
+fn check_relocations(
+    hunks: &[Hunk],
+    first_hunk: u32,
+    last_hunk: u32,
+    warnings: &mut Vec<HunkWarning>,
+) {
+    for hunk in hunks {
+        let size = hunk.data.len().max(hunk.alloc_size as usize);
+        for reloc in &hunk.relocations {
+            // Each relocation patches a longword
+            let mut outside = reloc
+                .offsets
+                .iter()
+                .filter(|&&offset| size < 4 || offset as usize > size - 4);
+            if let Some(&first_offset) = outside.next() {
+                warnings.push(HunkWarning::RelocationOutOfRange {
+                    hunk: hunk.index,
+                    count: 1 + outside.count(),
+                    first_offset,
+                });
+            }
+            if !(first_hunk..=last_hunk).contains(&reloc.target_hunk) {
+                warnings.push(HunkWarning::RelocationTargetMissing {
+                    hunk: hunk.index,
+                    target_hunk: reloc.target_hunk,
+                });
+            }
+        }
+    }
 }
 
 /// Parse HUNK_RELOC32: groups of (count, target_hunk, offsets...) until count == 0.
@@ -379,7 +442,7 @@ fn parse_reloc32(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), Hunk
         }
         // Safety check: verify we have enough data for `count` offsets (4 bytes each).
         // Plus 4 bytes for the target hunk index.
-        let needed = (count as usize * 4) + 4;
+        let needed = longs_to_bytes(count).saturating_add(4);
         if cursor.remaining() < needed {
             return Err(HunkError::TooShort {
                 offset: cursor.position(),
@@ -474,7 +537,7 @@ fn skip_ext_block(cursor: &mut Cursor<'_>) -> Result<(), HunkError> {
         let ext_type = (header >> 24) & 0xFF;
         let name_longs = header & 0x00FFFFFF;
         // Skip the name
-        cursor.skip((name_longs as usize) * 4)?;
+        cursor.skip(longs_to_bytes(name_longs))?;
 
         if ext_type < 128 {
             // Definition: has a value longword
@@ -483,11 +546,11 @@ fn skip_ext_block(cursor: &mut Cursor<'_>) -> Result<(), HunkError> {
             // Common symbol: value + reference count + offsets
             cursor.skip(4)?; // common size
             let ref_count = cursor.read_u32_be()?;
-            cursor.skip((ref_count as usize) * 4)?;
+            cursor.skip(longs_to_bytes(ref_count))?;
         } else {
             // Reference: has a count + offsets
             let ref_count = cursor.read_u32_be()?;
-            cursor.skip((ref_count as usize) * 4)?;
+            cursor.skip(longs_to_bytes(ref_count))?;
         }
     }
     Ok(())
@@ -501,7 +564,7 @@ fn skip_reloc_block(cursor: &mut Cursor<'_>) -> Result<(), HunkError> {
             break;
         }
         // target hunk + offsets
-        cursor.skip(4 + (count as usize) * 4)?;
+        cursor.skip(longs_to_bytes(count).saturating_add(4))?;
     }
     Ok(())
 }
@@ -740,5 +803,164 @@ mod tests {
         let result = parse_hunk_file(&out);
         // Should fail with TooShort, NOT panic with OOM
         assert!(matches!(result, Err(HunkError::TooShort { .. })));
+    }
+
+    /// Build a file from longwords: a header for `sizes`, then `body`.
+    fn file(sizes: &[u32], body: &[u32]) -> Vec<u8> {
+        let count = sizes.len() as u32;
+        let header = [hunk_ids::HUNK_HEADER, 0, count, 0, count - 1];
+        header
+            .iter()
+            .chain(sizes)
+            .chain(body)
+            .flat_map(|word| word.to_be_bytes())
+            .collect()
+    }
+
+    const CODE: u32 = hunk_ids::HUNK_CODE;
+    const DATA: u32 = hunk_ids::HUNK_DATA;
+    const END: u32 = hunk_ids::HUNK_END;
+    const RTS_RTS: u32 = 0x4E75_4E75;
+
+    #[test]
+    fn memory_flags() {
+        let body = [
+            CODE, 1, RTS_RTS, END, CODE, 1, RTS_RTS, END, CODE, 1, RTS_RTS, END,
+        ];
+        let result = parse_hunk_file(&file(&[0x4000_0001, 0x8000_0001, 1], &body)).unwrap();
+        let types: Vec<_> = result.hunks.iter().map(|h| h.memory_type).collect();
+        assert_eq!(types, [MemoryType::Chip, MemoryType::Fast, MemoryType::Any]);
+    }
+
+    #[test]
+    fn short_relocations_under_every_id() {
+        // One offset (2) into hunk 0, end marker, padding
+        let relocs = [0x0001_0000, 0x0002_0000];
+        for id in [hunk_ids::HUNK_RELOC32SHORT, hunk_ids::HUNK_DREL32] {
+            let body = [
+                CODE,
+                2,
+                0x4EB9_0000,
+                0x0000_4E75,
+                id,
+                relocs[0],
+                relocs[1],
+                END,
+            ];
+            let result = parse_hunk_file(&file(&[2], &body)).unwrap();
+            let expected = Relocation {
+                target_hunk: 0,
+                offsets: vec![2],
+            };
+            assert_eq!(result.hunks[0].relocations, [expected], "id {id:X}");
+            assert!(result.warnings.is_empty());
+        }
+
+        // PC-relative relocations are read past, not recorded
+        let id = hunk_ids::HUNK_RELRELOC32;
+        let body = [
+            CODE,
+            2,
+            0x4EB9_0000,
+            0x0000_4E75,
+            id,
+            relocs[0],
+            relocs[1],
+            END,
+        ];
+        let result = parse_hunk_file(&file(&[2], &body)).unwrap();
+        assert!(result.hunks[0].relocations.is_empty());
+    }
+
+    #[test]
+    fn missing_hunk_end() {
+        let body = [CODE, 1, RTS_RTS, DATA, 1, 5, END];
+        let result = parse_hunk_file(&file(&[1, 3], &body)).unwrap();
+        assert_eq!(result.hunks.len(), 2);
+        assert_eq!(result.hunks[1].index, 1);
+        assert_eq!(result.hunks[1].alloc_size, 12);
+    }
+
+    #[test]
+    fn hunk_names() {
+        const NAME: u32 = hunk_ids::HUNK_NAME;
+        let (text, data) = (u32::from_be_bytes(*b"text"), u32::from_be_bytes(*b"data"));
+
+        let body = [
+            NAME, 1, text, CODE, 1, RTS_RTS, END, NAME, 1, data, DATA, 1, 5, END,
+        ];
+        let result = parse_hunk_file(&file(&[1, 1], &body)).unwrap();
+        assert_eq!(result.hunks[0].name.as_deref(), Some("text"));
+        assert_eq!(result.hunks[1].name.as_deref(), Some("data"));
+
+        let body = [CODE, 1, RTS_RTS, NAME, 1, text, END];
+        let result = parse_hunk_file(&file(&[1], &body)).unwrap();
+        assert_eq!(result.hunks[0].name.as_deref(), Some("text"));
+    }
+
+    #[test]
+    fn unknown_hunk_types() {
+        // A known type with the advisory flag is handled normally
+        let debug = hunk_ids::HUNK_DEBUG | hunk_ids::ADVISORY_FLAG;
+        let body = [CODE, 1, RTS_RTS, debug, 1, 0x1234, END];
+        let result = parse_hunk_file(&file(&[1], &body)).unwrap();
+        assert_eq!(
+            result.hunks[0].debug_data.as_deref(),
+            Some(&[0, 0, 0x12, 0x34][..])
+        );
+        assert!(result.warnings.is_empty());
+
+        // Unknown types are skipped if flagged, or newer than the known range
+        for raw in [0x2000_0123, 0x0000_0408] {
+            let body = [CODE, 1, RTS_RTS, raw, 1, 0x1234, END];
+            let result = parse_hunk_file(&file(&[1], &body)).unwrap();
+            let expected = HunkWarning::SkippedUnknownHunk { raw, offset: 36 };
+            assert_eq!(result.warnings, [expected]);
+        }
+
+        // Anything else means we have lost our place in the file
+        let body = [CODE, 1, RTS_RTS, 0x123, 1, 0x1234, END];
+        let result = parse_hunk_file(&file(&[1], &body));
+        assert!(matches!(
+            result,
+            Err(HunkError::UnknownHunkType { raw: 0x123, .. })
+        ));
+    }
+
+    #[test]
+    fn size_table_covers_first_to_last_hunk() {
+        // An overlay file reserves 5 table slots but its root has one hunk
+        let words = [hunk_ids::HUNK_HEADER, 0, 5, 0, 0, 1, CODE, 1, RTS_RTS, END];
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+        assert_eq!(parse_hunk_file(&bytes).unwrap().hunks.len(), 1);
+
+        let words = [hunk_ids::HUNK_HEADER, 0, 1, 1, 0];
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+        assert!(matches!(
+            parse_hunk_file(&bytes),
+            Err(HunkError::InvalidValue { .. })
+        ));
+    }
+
+    #[test]
+    fn suspicious_relocations_are_reported() {
+        const RELOC32: u32 = hunk_ids::HUNK_RELOC32;
+        // Offsets 0 (fine), 2 and 0x1000 (outside a 4-byte hunk), into hunk 9
+        let body = [CODE, 1, RTS_RTS, RELOC32, 3, 9, 0, 2, 0x1000, 0, END];
+        let result = parse_hunk_file(&file(&[1], &body)).unwrap();
+        assert_eq!(
+            result.warnings,
+            [
+                HunkWarning::RelocationOutOfRange {
+                    hunk: 0,
+                    count: 2,
+                    first_offset: 2
+                },
+                HunkWarning::RelocationTargetMissing {
+                    hunk: 0,
+                    target_hunk: 9
+                },
+            ]
+        );
     }
 }

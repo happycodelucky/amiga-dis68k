@@ -60,6 +60,10 @@ fn main() {
         }
     };
 
+    for warning in &hunk_file.warnings {
+        eprintln!("Warning: {warning}");
+    }
+
     if cli.hunk_info {
         print_hunk_info(&hunk_file, &cli);
         return;
