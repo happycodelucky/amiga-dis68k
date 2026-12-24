@@ -36,12 +36,15 @@ crates/dis68k/src/
     labels.rs       — names for every location referred to
     references.rs   — what operands and relocated pointers refer to
     resolver.rs     — SymbolResolver trait and implementations
+    user.rs         — addresses, ranges and symbol files as people write them
   output/           — text formatting
+    disassembly.rs  — works out what to print for each instruction or data item
     formatter.rs    — Instruction → Motorola syntax
     layout.rs       — divides each hunk into lines
-    listing.rs      — full listing generator
+    listing.rs      — writes the disassembly as text
 
 crates/dis68k-cli/src/
+  json.rs           — JSON output
   main.rs           — clap args, file I/O, output routing
 ```
 
@@ -77,7 +80,7 @@ cargo run -p dis68k-cli -- --hunk-info <file>  # inspect hunk structure
 
 ## Test Fixtures
 
-- `test_startup.exe` and `test_sample.exe` are assembled by hand in `crates/dis68k/tests/snapshots.rs`, which also checks their listings against `tests/snapshots/`. After an intended output change run `UPDATE_SNAPSHOTS=1 cargo test --test snapshots` and review the diff
+- `test_startup.exe` and `test_sample.exe` are assembled by hand in `crates/dis68k/tests/snapshots.rs`, which also checks their listings against `tests/snapshots/`. `crates/dis68k-cli/tests/cli.rs` does the same for JSON. After an intended output change run `UPDATE_SNAPSHOTS=1 cargo test` and review the diff
 - `test_multi_hunk.exe` is DMS, a third-party program. No test uses it; its redistribution rights are unconfirmed
 - `crates/dis68k/tests/opcode_sweep.rs` holds an independent table of legal opcodes. Update it from the Programmer's Reference Manual, not from the decoder
 - For real Amiga binaries, place them in `tests/fixtures/` and reference via `include_bytes!`

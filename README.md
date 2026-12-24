@@ -48,17 +48,20 @@ dis68k/
           strings.rs            # Finds and quotes text
           values.rs             # Tracks registers, to name calls and operands
         output/                 # Disassembly output formatting
+          disassembly.rs        # What to print for each instruction or data item
           formatter.rs          # Instruction → Motorola syntax text
           layout.rs             # Divides each hunk into lines
-          listing.rs            # Full listing generator (walks hunks, formats output)
+          listing.rs            # Writes the disassembly as text
         symbols/                # Name resolution
           amiga.rs              # LVO tables
           hardware.rs           # Hardware registers and fields of library bases
           labels.rs             # Names for every location referred to
           references.rs         # Finds what operands and pointers refer to
           resolver.rs           # SymbolResolver trait and implementations
+          user.rs               # Addresses, ranges and symbol files as people write them
     dis68k-cli/                 # CLI binary
       src/
+        json.rs                 # Writes JSON
         main.rs                 # clap argument parsing, file I/O, output
   docs/
     research/                   # Technical reference documents
@@ -91,11 +94,16 @@ Options:
   -c, --cpu <variant>       CPU variant: 68000, 68010, 68020, 68030, 68040, 68060
                             (default: 68000)
       --hunk-info           Show hunk structure info only (no disassembly)
+  -e, --entry <address>     Also look for code at this address. Can be repeated
+  -r, --range <range>       Print only this part of the program. Can be repeated
+  -s, --symbols <file>      Read names for addresses from a file
+      --json                Write JSON instead of a listing
       --no-symbols          Disable labels and OS call names
       --no-hex              Hide hex byte dump column
       --no-line-numbers     Hide line numbers
       --uppercase           Use uppercase mnemonics (MOVE instead of move)
-  -v, --verbose             Show additional debug information
+  -v, --verbose             Describe the result on stderr, or list symbols with
+                            --hunk-info
   -h, --help                Print help
   -V, --version             Print version
 ```
@@ -150,13 +158,50 @@ Hunks: 3 (first: 0, last: 2)
   Hunk  2: HUNK_BSS         mem=ANY    alloc=  4096 bytes  data=     0 bytes
 ```
 
+Addresses are hexadecimal offsets into hunk 0. For another hunk, put its number and a colon first, as in `1:40`. In a range, the end is not included, and leaving out either offset reaches that end of the hunk.
+
+Decode code that the program itself never runs, such as a boot block that it writes to disk, and print only that part:
+
+```sh
+dis68k --entry BE44 --range BE38-BE96 program.exe
+```
+
+Give your own names to addresses. References use them even if the program has its own symbol there:
+
+```sh
+dis68k --symbols names.txt program.exe
+```
+
+```text
+; An address and a name on each line
+0018 open_failed
+1:0040 screen_buffer   # in hunk 1
+```
+
+### JSON
+
+`--json` writes the same information for other programs to read. For example, this lists every library call:
+
+```sh
+dis68k --json program.exe | jq -r '.hunks[].rows[] | select(.comments[] | startswith("_LVO")) | "\(.offset) \(.comments[0])"'
+```
+
+With `--hunk-info` there are no `rows`. All offsets and sizes are decimal numbers of bytes.
+
+| Object | Fields |
+|--------|--------|
+| Program | `warnings`, `hunks` |
+| Hunk | `index`, `type` (`code`, `data` or `bss`), `memory`, `name`, `size`, `stored_size`, `has_debug_data`, `symbols`, `relocations`, `rows`, `end_labels` (labels after the last byte) |
+| Row | `offset`, `size`, `kind` (`instruction`, `data`, `text`, `fill` or `reserved`), `bytes` (empty for a fill), `labels`, `inner_symbols` (symbols inside the row), `mnemonic`, `operands`, `comments`, `unnamed_call` (a library call that could not be named), `function` |
+| Function, or `null` | `entry`, `address_taken`, `callers` (each a `hunk` and an `offset`) |
+
 ## Running Tests
 
 ```sh
 cargo test
 ```
 
-The suite checks every possible opcode word against a separate table of legal instructions, and compares full listings with the files in `tests/snapshots/`. After an intended output change, run `UPDATE_SNAPSHOTS=1 cargo test --test snapshots` and review the diff.
+The suite checks every possible opcode word against a separate table of legal instructions, and compares full listings with the files in `tests/snapshots/`. After an intended output change, run `UPDATE_SNAPSHOTS=1 cargo test` and review the diff.
 
 ## Library Usage
 
@@ -180,6 +225,12 @@ let listing = dis68k::generate_listing(&hunk_file, &options, None);
 for line in &listing {
     println!("{}", line.text);
 }
+
+// Or get each instruction and data item, to print in your own way
+let result = dis68k::disassemble(&hunk_file, &options, Some(&dis68k::LvoResolver));
+for row in &result.hunks[0].rows {
+    println!("{:X} {} {}", row.offset, row.mnemonic, row.operands);
+}
 ```
 
 ## Implementation Status
@@ -189,9 +240,10 @@ for line in &listing {
 | 1. Hunk Parser | Done | Parse all common hunk types, relocations, symbols |
 | 2. 68000 Decoder | Done | All core MC68000 instructions, 14 addressing modes |
 | 2b. Formatter/Listing | Done | Motorola syntax, listing with addresses/hex/line numbers |
-| 3. Symbol Resolution | Partial | Labels and relocations done. Only exec calls are named |
+| 3. Symbol Resolution | Done | Labels, relocations, library calls and hardware registers |
 | 4. 68010 and 68020 | Done | Every integer instruction and addressing mode |
-| 5. Advanced Analysis | Planned | Library base tracking, function detection, cross-refs |
+| 5. Advanced Analysis | Done | Code and data told apart, jump tables, library bases, functions and their callers |
+| 6. Command Line | Done | Entry points, ranges, symbol files, JSON |
 
 `--cpu 68030`, `68040` and `68060` are accepted but decode the same instructions as `68020`, without `CALLM` and `RTM`. FPU, MMU and cache instructions are printed as `dc.w`. Support for anything above the 68020 is planned for after 1.0.
 

@@ -1,7 +1,10 @@
 //! What a listing works out about a program: which bytes are code, where jumps
 //! through tables go, and what calls and operands mean.
 
-use dis68k::{generate_listing, parse_hunk_file, CpuVariant, ListingOptions, LvoResolver};
+use dis68k::{
+    disassemble, generate_listing, parse_hunk_file, CpuVariant, HunkAddress, ListingOptions,
+    LvoResolver, RowKind,
+};
 
 mod common;
 use common::{build, code, data, TestHunk, BSS};
@@ -458,6 +461,36 @@ fn functions_list_their_callers() {
             "; Function, address taken, called from hunk 0 00000002",
         ]
     );
+}
+
+#[test]
+fn entries_lead_to_code() {
+    // Nothing refers to the code in the data hunk
+    let hunks = [code(&[0x4E75, 0x4E71]), {
+        let mut hunk = code(&[0xFFFF, 0x4EAE, 0xFFE2, 0x4E75]);
+        hunk.kind = common::DATA;
+        hunk
+    }];
+    let file = parse_hunk_file(&build(&hunks)).unwrap();
+    let at = |offset| HunkAddress { hunk: 1, offset };
+    let mut options = ListingOptions::default();
+    let kinds = |options: &ListingOptions| {
+        let result = disassemble(&file, options, Some(&LvoResolver));
+        let rows = &result.hunks[1].rows;
+        let kinds: Vec<_> = rows.iter().map(|row| (row.offset, row.kind)).collect();
+        let unnamed = rows.iter().filter(|row| row.unnamed_call).count();
+        (kinds, unnamed, result.failed_entries)
+    };
+    let data = vec![(0, RowKind::Data), (4, RowKind::Data)];
+    assert_eq!(kinds(&options), (data, 0, vec![]));
+
+    options.entries = vec![at(2), at(0), at(100)];
+    let found = vec![
+        (0, RowKind::Data),
+        (2, RowKind::Instruction),
+        (6, RowKind::Instruction),
+    ];
+    assert_eq!(kinds(&options), (found, 1, vec![at(0), at(100)]));
 }
 
 #[test]

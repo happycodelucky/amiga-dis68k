@@ -49,11 +49,13 @@ HUNK_EXT entries have a different structure from HUNK_SYMBOL — the upper 8 bit
 
 ## Labels
 
-A listing is made in three passes:
+`disassemble()` works out every row, `Disassembly::lines()` writes them as text, and the CLI can write them as JSON instead. `ListingOptions::ranges` only selects rows: the whole program is always analysed.
+
+A disassembly is made in three passes:
 
 1. `lay_out()` divides each hunk into lines and lists every reference.
 2. `Labels::new()` chooses a name for each location.
-3. `generate_listing()` prints the lines.
+3. `disassemble()` turns each line of the layout into a row with its labels, operands and comments.
 
 - **Addresses are a hunk and an offset** (`HunkAddress`), because hunks load at unrelated addresses.
 - **An absolute address is a reference only if it is relocated.** Otherwise it is a fixed location, such as `$DFF096`.

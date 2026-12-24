@@ -90,7 +90,7 @@ An undecoded instruction also makes its extension words print as code, so these 
 
 - [x] **T4.1 Follow control flow (L).** Trace from the entry point, relocated code pointers and symbols; treat unreached bytes as data. *Done when:* text and zero padding in the fixture no longer appear as instructions.
 - [x] **T4.2 Data inside code hunks (M).** Share string, longword and fill detection with data hunks. Collapse long zero runs, escape quotes, and accept ESC, tab and newline in strings.
-- [x] **T4.3 Track library bases (L).** Follow A6 from address 4, through `OpenLibrary` with a known name, to the slot where the base is saved and back. The fixture shows the pattern: `move.l d0,(27800,a4)` at `$40`, then `movea.l (27800,a4),a6` at `$116`. *Done when:* each of its 157 A6 calls is correctly named or left unnamed. Result: 152 are named and 2 are not, because either exec or dos can be in A6 there. The other 3 are in a boot block at `$BE38` that the program writes to disks but never runs, so it is listed as data. Naming it as an entry point (T5.3) decodes it.
+- [x] **T4.3 Track library bases (L).** Follow A6 from address 4, through `OpenLibrary` with a known name, to the slot where the base is saved and back. The fixture shows the pattern: `move.l d0,(27800,a4)` at `$40`, then `movea.l (27800,a4),a6` at `$116`. *Done when:* each of its 157 A6 calls is correctly named or left unnamed. Result: 152 are named and 2 are not, because either exec or dos can be in A6 there. The other 3 are in a boot block at `$BE38` that the program writes to disks but never runs, so it is listed as data. `--entry BE44` (T5.3) decodes it.
 - [x] **T4.4 Jump tables (M).** Recognise `jmp (d8,pc,Xn)` and offset tables so their targets are traced.
 - [x] **T4.5 More libraries (S each).** gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse, and device vectors.
 - [x] **T4.6 Hardware and structure names (M).** Custom chip registers (`$DFF000`), CIA registers and common exec offsets.
@@ -100,7 +100,7 @@ An undecoded instruction also makes its extension words print as code, so these 
 
 The aim is to read and analyse programs, not to rebuild them, so reassembly and release work moved to after 1.0.
 
-- [ ] **T5.3 CLI polish (S).** Entry points and address ranges, a user symbol file, JSON output, and `--verbose` that does something outside `--hunk-info`.
+- [x] **T5.3 CLI polish (S).** Entry points and address ranges, a user symbol file, JSON output, and `--verbose` that does something outside `--hunk-info`.
 
 ## After 1.0
 
