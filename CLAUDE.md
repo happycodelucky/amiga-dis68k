@@ -24,10 +24,15 @@ crates/dis68k/src/
     instruction.rs  — Instruction, Operand, Mnemonic, Size, Condition
     addressing.rs   — EffectiveAddress enum (14 addressing modes)
     decode.rs       — decode_instruction() with two-level dispatch
+    registers.rs    — which registers an instruction changes
     variants.rs     — CpuVariant enum
+  analysis/         — what a program does
+    flow.rs         — finds code by following control flow, and reads jump tables
+    strings.rs      — finds and quotes text
+    values.rs       — tracks what registers hold, to name calls and operands
   symbols/          — name resolution
-    amiga.rs        — LVO tables, in `.fd` file order
-    exec_base.rs    — tracks when A6 is known to hold ExecBase
+    amiga.rs        — LVO tables for libraries, devices and resources
+    hardware.rs     — hardware registers and fields of library bases
     labels.rs       — names for every location referred to
     references.rs   — what operands and relocated pointers refer to
     resolver.rs     — SymbolResolver trait and implementations

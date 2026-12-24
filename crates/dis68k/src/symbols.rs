@@ -5,7 +5,7 @@
 //! system for names supplied by the caller.
 
 pub mod amiga;
-pub mod exec_base;
+pub(crate) mod hardware;
 pub(crate) mod labels;
 pub(crate) mod references;
 pub mod resolver;

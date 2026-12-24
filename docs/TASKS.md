@@ -88,23 +88,25 @@ An undecoded instruction also makes its extension words print as code, so these 
 
 ## M4: Analysis
 
-- [ ] **T4.1 Follow control flow (L).** Trace from the entry point, relocated code pointers and symbols; treat unreached bytes as data. *Done when:* text and zero padding in the fixture no longer appear as instructions.
-- [ ] **T4.2 Data inside code hunks (M).** Share string, longword and fill detection with data hunks. Collapse long zero runs, escape quotes, and accept ESC, tab and newline in strings.
-- [ ] **T4.3 Track library bases (L).** Follow A6 from address 4, through `OpenLibrary` with a known name, to the slot where the base is saved and back. The fixture shows the pattern: `move.l d0,(27800,a4)` at `$40`, then `movea.l (27800,a4),a6` at `$116`. *Done when:* each of its 157 A6 calls is correctly named or left unnamed.
-- [ ] **T4.4 Jump tables (M).** Recognise `jmp (d8,pc,Xn)` and offset tables so their targets are traced.
-- [ ] **T4.5 More libraries (S each).** gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse, and device vectors.
-- [ ] **T4.6 Hardware and structure names (M).** Custom chip registers (`$DFF000`), CIA registers and common exec offsets.
-- [ ] **T4.7 Functions and cross-references (M).** Mark function starts and list callers.
+- [x] **T4.1 Follow control flow (L).** Trace from the entry point, relocated code pointers and symbols; treat unreached bytes as data. *Done when:* text and zero padding in the fixture no longer appear as instructions.
+- [x] **T4.2 Data inside code hunks (M).** Share string, longword and fill detection with data hunks. Collapse long zero runs, escape quotes, and accept ESC, tab and newline in strings.
+- [x] **T4.3 Track library bases (L).** Follow A6 from address 4, through `OpenLibrary` with a known name, to the slot where the base is saved and back. The fixture shows the pattern: `move.l d0,(27800,a4)` at `$40`, then `movea.l (27800,a4),a6` at `$116`. *Done when:* each of its 157 A6 calls is correctly named or left unnamed. Result: 152 are named and 2 are not, because either exec or dos can be in A6 there. The other 3 are in a boot block at `$BE38` that the program writes to disks but never runs, so it is listed as data. Naming it as an entry point (T5.3) decodes it.
+- [x] **T4.4 Jump tables (M).** Recognise `jmp (d8,pc,Xn)` and offset tables so their targets are traced.
+- [x] **T4.5 More libraries (S each).** gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse, and device vectors.
+- [x] **T4.6 Hardware and structure names (M).** Custom chip registers (`$DFF000`), CIA registers and common exec offsets.
+- [x] **T4.7 Functions and cross-references (M).** Mark function starts and list callers.
 
-## M5: Reassemblable output and release
+## M5: Command line for analysis
 
-- [ ] **T5.1 Reassembly mode (L).** Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns. Symbols that repeat a name, or that match a generated one such as `loc_001A`, must be made unique.
-- [ ] **T5.2 Round-trip test (M).** Disassemble, assemble with vasm, and compare bytes for every fixture. This is the strongest correctness check available.
+The aim is to read and analyse programs, not to rebuild them, so reassembly and release work moved to after 1.0.
+
 - [ ] **T5.3 CLI polish (S).** Entry points and address ranges, a user symbol file, JSON output, and `--verbose` that does something outside `--hunk-info`.
-- [ ] **T5.4 Release (S).** Licence file, crate metadata, API docs, changelog and prebuilt binaries.
 
 ## After 1.0
 
+- [ ] **T5.1 Reassembly mode (L).** Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns. Symbols that repeat a name, or that match a generated one such as `loc_001A`, must be made unique.
+- [ ] **T5.2 Round-trip test (M).** Disassemble, assemble with vasm, and compare bytes for every fixture. Needs T5.1. This is the strongest correctness check available.
+- [ ] **T5.4 Release (S).** Licence file, crate metadata, API docs, changelog and prebuilt binaries.
 - [ ] FPU (68881/68882, 68040, 68060).
 - [ ] Per-CPU availability. `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM` and `RTM` (68020 only, checked as a special case), `MOVEP` on the 68060 and others. Use a set of supported CPUs.
 - [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, `LPSTOP`, and the 68060's `HALT` and `PULSE`.
@@ -116,7 +118,7 @@ An undecoded instruction also makes its extension words print as code, so these 
 
 ## Order
 
-M0 and M1 first; T1.1 is worth doing on day one. T2.1 must land before the rest of M2 and before T4.1 and T4.3. M3 is independent and can run alongside M2. T5.2 can start as soon as M2 is done, and will find bugs the other tests miss.
+M0 and M1 first; T1.1 is worth doing on day one. T2.1 must land before the rest of M2 and before T4.1 and T4.3. M3 is independent and can run alongside M2.
 
 ## Sources
 

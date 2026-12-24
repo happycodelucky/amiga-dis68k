@@ -1,3 +1,4 @@
+mod analysis;
 pub mod error;
 pub mod hunk;
 pub mod m68k;
