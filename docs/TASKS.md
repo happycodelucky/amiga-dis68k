@@ -117,3 +117,17 @@ Encodings with reserved bits set print as data, and so does `MOVEC` with a contr
 - LVO order: amitools [`exec`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/exec_lib.fd), [`dos`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/dos_lib.fd), [`graphics`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/graphics_lib.fd) and [`intuition`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/intuition_lib.fd)
 - Hunk rules: amitools [`HunkReader.py`](https://github.com/cnvogelg/amitools/blob/main/amitools/binfmt/hunk/HunkReader.py) and the [hunk format wiki](http://amiga-dev.wikidot.com/file-format:hunk)
 - Encodings: [M68000 Family Programmer's Reference Manual](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf)
+
+# amiga-extract tasks
+
+Finished: ADF, extended ADF and IPF images, OFS and FFS, Sensible Software's disks, RNC method 1, and conversion of ILBM, PBM, 8SVX, raw screens and the samples of Richard Joseph's music.
+
+Known gaps:
+
+- [ ] Render Richard Joseph's songs to WAV. Only their samples are converted.
+- [ ] Convert Cannon Fodder's `.BLK` map tiles, which need the palette of the matching `.pal` file.
+- [ ] PowerPacker (`PP20`) and RNC method 2.
+- [ ] `ANIM` files.
+- [ ] `DOS\6` and `DOS\7`, with long filenames.
+- [ ] Other games' own disk formats. For these the tool reports how many tracks it recognised.
+- [ ] Test IPF files from the newer SPS encoder. They are read, but only the older CAPS kind has been tried.
