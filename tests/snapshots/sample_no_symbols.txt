@@ -24,7 +24,7 @@
    24  00000000                        dc.b     "dos.library",0
    25  0000000C  01800FFF              dc.l     $01800FFF
    26  00000010                        dc.b     "topaz.font",0
-   27  0000001B                        dc.b     $08
+   27  0000001B  08                    dc.b     $08
    28  0000001C  00000000              dc.l     $00000000
    29  
    30  ; ──── SECTION hunk_2, BSS (hunk 2, 16 bytes, mem=ANY) ────

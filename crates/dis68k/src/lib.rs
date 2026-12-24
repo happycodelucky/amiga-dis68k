@@ -12,10 +12,7 @@ pub use m68k::decode::decode_instruction;
 pub use m68k::instruction::{Condition, Instruction, Mnemonic, Operand, Size};
 pub use m68k::variants::CpuVariant;
 pub use output::listing::{generate_listing, ListingLine, ListingOptions};
-pub use symbols::{
-    collect_branch_targets, AutoLabelResolver, CompositeResolver, HunkSymbolResolver, LvoResolver,
-    SymbolResolver,
-};
+pub use symbols::{CompositeResolver, HunkAddress, LvoResolver, SymbolResolver};
 
 /// Compiles the examples in the README so they cannot go stale.
 #[cfg(doctest)]

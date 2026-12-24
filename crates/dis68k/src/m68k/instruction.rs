@@ -413,6 +413,10 @@ pub struct Instruction {
     pub condition: Option<Condition>,
     /// Operands (typically 0-2).
     pub operands: Vec<Operand>,
+    /// For each operand, the byte offset within the instruction of its first
+    /// extension word. `None` if it has none, or if they can hold neither an
+    /// address nor a PC-relative displacement.
+    pub extension_offsets: Vec<Option<u8>>,
     /// Minimum CPU variant required for this instruction.
     pub cpu_required: CpuVariant,
 }

@@ -311,12 +311,12 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
 
             // In an executable, 0x3F7 is RELOC32SHORT under another number
             HunkType::Reloc32Short | HunkType::DReloc32 => {
-                parse_reloc32_short(&mut cursor, &mut hunks)?;
+                parse_reloc32_short(&mut cursor, &mut hunks, false)?;
             }
 
             // PC-relative relocations use the same 16-bit layout in executables
             HunkType::RelReloc32 => {
-                parse_reloc32_short(&mut cursor, &mut [])?;
+                parse_reloc32_short(&mut cursor, &mut hunks, true)?;
             }
 
             HunkType::Symbol => {
@@ -469,6 +469,7 @@ fn parse_reloc32(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), Hunk
         if let Some(hunk) = hunks.last_mut() {
             hunk.relocations.push(Relocation {
                 target_hunk,
+                pc_relative: false,
                 offsets,
             });
         }
@@ -477,7 +478,11 @@ fn parse_reloc32(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), Hunk
 }
 
 /// Parse HUNK_RELOC32SHORT: same structure but with 16-bit values.
-fn parse_reloc32_short(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), HunkError> {
+fn parse_reloc32_short(
+    cursor: &mut Cursor<'_>,
+    hunks: &mut [Hunk],
+    pc_relative: bool,
+) -> Result<(), HunkError> {
     loop {
         let count = cursor.read_u16_be()? as u32;
         if count == 0 {
@@ -502,6 +507,7 @@ fn parse_reloc32_short(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<()
         if let Some(hunk) = hunks.last_mut() {
             hunk.relocations.push(Relocation {
                 target_hunk,
+                pc_relative,
                 offsets,
             });
         }
@@ -846,7 +852,11 @@ mod tests {
     fn short_relocations_under_every_id() {
         // One offset (2) into hunk 0, end marker, padding
         let relocs = [0x0001_0000, 0x0002_0000];
-        for id in [hunk_ids::HUNK_RELOC32SHORT, hunk_ids::HUNK_DREL32] {
+        for (id, pc_relative) in [
+            (hunk_ids::HUNK_RELOC32SHORT, false),
+            (hunk_ids::HUNK_DREL32, false),
+            (hunk_ids::HUNK_RELRELOC32, true),
+        ] {
             let body = [
                 CODE,
                 2,
@@ -860,26 +870,12 @@ mod tests {
             let result = parse_hunk_file(&file(&[2], &body)).unwrap();
             let expected = Relocation {
                 target_hunk: 0,
+                pc_relative,
                 offsets: vec![2],
             };
             assert_eq!(result.hunks[0].relocations, [expected], "id {id:X}");
             assert!(result.warnings.is_empty());
         }
-
-        // PC-relative relocations are read past, not recorded
-        let id = hunk_ids::HUNK_RELRELOC32;
-        let body = [
-            CODE,
-            2,
-            0x4EB9_0000,
-            0x0000_4E75,
-            id,
-            relocs[0],
-            relocs[1],
-            END,
-        ];
-        let result = parse_hunk_file(&file(&[2], &body)).unwrap();
-        assert!(result.hunks[0].relocations.is_empty());
     }
 
     #[test]

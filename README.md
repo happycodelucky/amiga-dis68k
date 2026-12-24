@@ -18,6 +18,7 @@ A Rust-based disassembler for Commodore Amiga 68k executable files (hunk format)
 - 68020+ support: extended addressing modes, bit field operations, conditional traps, long branches
 - Motorola assembly syntax output with configurable formatting
 - Line numbers, address column, hex byte dumps
+- Labels for branches, PC-relative operands and relocated addresses, across hunks
 - ASCII string detection in data sections
 - Hunk structure inspection mode (`--hunk-info`)
 - Library crate with no filesystem or network dependencies (WASM-ready design)
@@ -43,11 +44,13 @@ dis68k/
           variants.rs           # CpuVariant enum (68000–68060)
         output/                 # Disassembly output formatting
           formatter.rs          # Instruction → Motorola syntax text
+          layout.rs             # Divides each hunk into lines
           listing.rs            # Full listing generator (walks hunks, formats output)
         symbols/                # Name resolution
           amiga.rs              # LVO tables
           exec_base.rs          # Tracks when A6 is known to hold ExecBase
-          labels.rs             # Branch target labels
+          labels.rs             # Names for every location referred to
+          references.rs         # Finds what operands and pointers refer to
           resolver.rs           # SymbolResolver trait and implementations
     dis68k-cli/                 # CLI binary
       src/
@@ -83,7 +86,7 @@ Options:
   -c, --cpu <variant>       CPU variant: 68000, 68010, 68020, 68030, 68040, 68060
                             (default: 68000)
       --hunk-info           Show hunk structure info only (no disassembly)
-      --no-symbols          Disable Amiga OS symbol resolution
+      --no-symbols          Disable labels and OS call names
       --no-hex              Hide hex byte dump column
       --no-line-numbers     Hide line numbers
       --uppercase           Use uppercase mnemonics (MOVE instead of move)
@@ -110,7 +113,7 @@ Output (from `tests/fixtures/test_startup.exe`):
     5  ; ──── SECTION hunk_0, CODE (hunk 0, 40 bytes, mem=ANY) ────
     6
     7  00000000  2C780004              movea.l  ($0004).w,a6
-    8  00000004  43FA0016              lea.l    (22,pc),a1
+    8  00000004  43FA0016              lea.l    (loc_001C,pc),a1
     9  00000008  7000                  moveq    #0,d0
    10  0000000A  4EAEFDD8              jsr      (-552,a6)  ; _LVOOpenLibrary
    11  0000000E  2640                  movea.l  d0,a3
@@ -120,12 +123,13 @@ Output (from `tests/fixtures/test_startup.exe`):
    15  loc_0018:
    16  00000018  70FF                  moveq    #-1,d0
    17  0000001A  4E75                  rts
-   18  0000001C  646F                  bcc      $0000008D
-   19  0000001E  732E                  dc.w     $732E
-   20  00000020  6C69                  bge      $0000008B
-   21  00000022  6272                  bhi      $00000096
-   22  00000024  6172                  bsr      $00000098
-   23  00000026  7900                  dc.w     $7900
+   18  loc_001C:
+   19  0000001C  646F                  bcc      $0000008D
+   20  0000001E  732E                  dc.w     $732E
+   21  00000020  6C69                  bge      $0000008B
+   22  00000022  6272                  bhi      $00000096
+   23  00000024  6172                  bsr      $00000098
+   24  00000026  7900                  dc.w     $7900
 ```
 
 Inspect hunk structure without disassembly:
@@ -184,11 +188,11 @@ for line in &listing {
 | 1. Hunk Parser | Done | Parse all common hunk types, relocations, symbols |
 | 2. 68000 Decoder | Done | All core MC68000 instructions, 14 addressing modes |
 | 2b. Formatter/Listing | Done | Motorola syntax, listing with addresses/hex/line numbers |
-| 3. Symbol Resolution | Partial | Exec call names, branch labels, relocation comments in data |
-| 4. 68020+ Extensions | In Progress | Extended addressing, bit fields, CAS, PACK/UNPK. Long multiply/divide, MOVEC and others are missing |
+| 3. Symbol Resolution | Partial | Labels and relocations done. Only exec calls are named |
+| 4. 68020 Extensions | In Progress | Extended addressing, bit fields, CAS, PACK/UNPK. Long multiply/divide, MOVEC and others are missing |
 | 5. Advanced Analysis | Planned | Library base tracking, function detection, cross-refs |
 
-`--cpu 68030`, `68040` and `68060` are accepted but decode the same instructions as `68020`. FPU, MMU and cache instructions are printed as `dc.w`.
+`--cpu 68030`, `68040` and `68060` are accepted but decode the same instructions as `68020`. FPU, MMU and cache instructions are printed as `dc.w`. Support for anything above the 68020 is planned for after 1.0.
 
 See [docs/TASKS.md](docs/TASKS.md) for the detailed plan and known gaps.
 

@@ -1,19 +1,19 @@
 # dis68k: audit and task list
 
-Audited 2026-12-23 at commit `dd4cfec`. M1 and most of M0 were finished the same day; the task descriptions below keep the original findings.
+Audited 2026-12-23 at commit `dd4cfec`. M1 and most of M0 were finished the same day, and M2 on 2026-12-24; the task descriptions below keep the original findings.
 
-**Finish line (proposed v1.0):** the listing is correct for real 68000-68030 programs, code and data are separated, OS calls carry the right names, and the output reassembles to the same bytes. FPU, MMU and 68040/060 support, object files and overlays come after 1.0.
+**Finish line (proposed v1.0):** the listing is correct for real 68000-68020 programs, code and data are separated, OS calls carry the right names, and the output reassembles to the same bytes. Object files, overlays and everything above the 68020 come after 1.0: few Amiga games or applications need a later CPU.
 
 ## Where things stand
 
 | Area | State | Evidence |
 |---|---|---|
 | 68000 decoding | Good | All 65,536 opcodes agree with a separate legality table, and decoded text agrees with GNU `objdump` |
-| 68010/68020+ | Partial | What is decoded agrees with the table and with GNU `objdump`; missing instructions are in M3 |
-| 68040/68060 | Not supported | Accepted by `--cpu`, but decoded as a 68020 |
+| 68010/68020 | Partial | What is decoded agrees with the table and with GNU `objdump`; missing instructions are in M3 |
+| 68030 and later, FPU | After 1.0 | Accepted by `--cpu`, but decoded as a 68020 |
 | Hunk parsing | Good for executables | Object files and overlays are after 1.0 |
 | OS call names | Correct but limited | Exec only, and only where A6 was visibly loaded: 101 of 157 calls in the 83 KB fixture |
-| Labels and relocations | Partial | About 600 labels in that fixture are referenced but never defined |
+| Labels and relocations | Good | In that fixture every label used is defined, and all targets agree with GNU `objdump` and the relocation tables |
 | Code/data separation | None | Strings and zero padding are printed as instructions |
 
 How the audit was done: a separately written table of legal 68000 opcodes, compared with the decoder over all 65,536 first words; hand-built hunk files; the AmigaOS `.fd` function lists from amitools; and a read-through of the listing for `test_multi_hunk.exe`. No third-party 68k disassembler was available, so the 68020+ findings rest on the published encodings and still need an external cross-check (T0.3).
@@ -68,14 +68,14 @@ These produce incorrect results today. All were reproduced except where marked *
 
 ## M2: Labels, relocations and cross-references
 
-- [ ] **T2.1 Address by hunk and offset (M).** Resolvers take a bare `u32`, so offset `$10` in hunk 0 and hunk 2 are indistinguishable. Introduce `(hunk, offset)` addresses through `SymbolResolver`. *Blocks the rest of M2 and M4.*
-- [ ] **T2.2 Use relocations in code (M).** 42 absolute `jsr`/`jmp` operands in the fixture print as raw numbers, and code relocations are ignored. Resolve each to a label in its target hunk. Only relocated absolute operands should create labels.
-- [ ] **T2.3 Labels for every reference (M).** Cover `lea`, `pea`, `move` and other operands, PC-relative operands (about 930 unresolved in the fixture) and long branches, which are currently skipped.
-- [ ] **T2.4 No undefined labels (S).** Targets inside another instruction must print as `label+n` or an `equ`.
-- [ ] **T2.5 Labels in data and BSS (M).** Print symbols and labels at their offsets, splitting strings, longwords and `ds.b` around them. Show reserved space beyond stored data.
-- [ ] **T2.6 Merge the duplicate formatters (S).** `format_instruction` and `format_instruction_with_resolver` are near copies.
+- [x] **T2.1 Address by hunk and offset (M).** Resolvers take a bare `u32`, so offset `$10` in hunk 0 and hunk 2 are indistinguishable. Introduce `(hunk, offset)` addresses through `SymbolResolver`. *Blocks the rest of M2 and M4.*
+- [x] **T2.2 Use relocations in code (M).** 42 absolute `jsr`/`jmp` operands in the fixture print as raw numbers, and code relocations are ignored. Resolve each to a label in its target hunk. Only relocated absolute operands should create labels.
+- [x] **T2.3 Labels for every reference (M).** Cover `lea`, `pea`, `move` and other operands, PC-relative operands (about 930 unresolved in the fixture) and long branches, which are currently skipped.
+- [x] **T2.4 No undefined labels (S).** Targets inside another instruction must print as `label+n` or an `equ`.
+- [x] **T2.5 Labels in data and BSS (M).** Print symbols and labels at their offsets, splitting strings, longwords and `ds.b` around them. Show reserved space beyond stored data.
+- [x] **T2.6 Merge the duplicate formatters (S).** `format_instruction` and `format_instruction_with_resolver` are near copies.
 
-## M3: Complete 68010-68030 integer support
+## M3: Complete 68010-68020 integer support
 
 Mnemonics exist in `instruction.rs` for several of these but nothing decodes them. An undecoded instruction also makes its extension words print as code.
 
@@ -84,7 +84,7 @@ Mnemonics exist in `instruction.rs` for several of these but nothing decodes the
 - [ ] **T3.3 `CHK.L`, `CHK2`, `CMP2`, `CAS2` (M).** `CHK.L` currently prints as `clr.b`.
 - [ ] **T3.4 `CALLM`, `RTM` (S).** 68020 only.
 - [ ] **T3.5 `TRAPcc` size suffix (S).** The word and long forms print identically.
-- [ ] **T3.6 Per-CPU availability (S).** `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM`, `MOVEP` on the 68060 and others. Use a set of supported CPUs, and fill in `cpu_required`, which is often wrong for 68020 addressing modes.
+- [ ] **T3.6 Fill in `cpu_required` (S).** It is often wrong for 68020 addressing modes.
 
 ## M4: Analysis
 
@@ -98,7 +98,7 @@ Mnemonics exist in `instruction.rs` for several of these but nothing decodes the
 
 ## M5: Reassemblable output and release
 
-- [ ] **T5.1 Reassembly mode (L).** Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns.
+- [ ] **T5.1 Reassembly mode (L).** Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns. Symbols that repeat a name, or that match a generated one such as `loc_001A`, must be made unique.
 - [ ] **T5.2 Round-trip test (M).** Disassemble, assemble with vasm, and compare bytes for every fixture. This is the strongest correctness check available.
 - [ ] **T5.3 CLI polish (S).** Entry points and address ranges, a user symbol file, JSON output, and `--verbose` that does something outside `--hunk-info`.
 - [ ] **T5.4 Release (S).** Licence file, crate metadata, API docs, changelog and prebuilt binaries.
@@ -106,6 +106,7 @@ Mnemonics exist in `instruction.rs` for several of these but nothing decodes the
 ## After 1.0
 
 - [ ] FPU (68881/68882, 68040, 68060).
+- [ ] Per-CPU availability. `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM` (68020 only), `MOVEP` on the 68060 and others. Use a set of supported CPUs.
 - [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, `LPSTOP`, and the 68060's `HALT` and `PULSE`.
 - [ ] Object files and libraries (`HUNK_UNIT`, `HUNK_LIB`, `HUNK_INDEX`) with `HUNK_EXT` parsed.
 - [ ] Overlay executables, which currently stop at the overlay hunk.

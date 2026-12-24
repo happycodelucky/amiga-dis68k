@@ -127,6 +127,18 @@ impl std::fmt::Display for IndexRegister {
 }
 
 impl EffectiveAddress {
+    /// True for modes encoded with extension words after the opcode.
+    pub(crate) fn has_extension(&self) -> bool {
+        !matches!(
+            self,
+            EffectiveAddress::DataDirect(_)
+                | EffectiveAddress::AddressDirect(_)
+                | EffectiveAddress::AddressIndirect(_)
+                | EffectiveAddress::AddressPostIncrement(_)
+                | EffectiveAddress::AddressPreDecrement(_)
+        )
+    }
+
     /// Returns the minimum CPU variant required for this addressing mode.
     pub fn min_cpu(&self) -> super::variants::CpuVariant {
         use super::variants::CpuVariant;
