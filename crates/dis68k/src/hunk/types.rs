@@ -183,7 +183,7 @@ impl HunkType {
 
 impl std::fmt::Display for HunkType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
+        f.pad(self.name())
     }
 }
 

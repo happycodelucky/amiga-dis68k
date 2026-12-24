@@ -1,0 +1,35 @@
+    1  ; Amiga Hunk Executable Disassembly
+    2  ; Hunks: 3
+    3  
+    4  
+    5  ; ──── SECTION text, CODE (hunk 0, 40 bytes, mem=ANY) ────
+    6  ; Symbols:
+    7  ;   $00000000  _main
+    8  ;   $00000024  _exit
+    9  
+   10  _main:
+   11  00000000  2C780004              movea.l  ($0004).w,a6
+   12  00000004  43F900000000          lea.l    $00000000,a1
+   13  0000000A  4EAEFE68              jsr      (-408,a6)  ; _LVOOldOpenLibrary
+   14  0000000E  23C000000000          move.l   d0,$00000000
+   15  00000014  6700000E              beq      _exit
+   16  00000018  2C40                  movea.l  d0,a6
+   17  0000001A  4EAEFFC4              jsr      (-60,a6)
+   18  loc_001E:
+   19  0000001E  51C8FFFE              dbf      d0,loc_001E
+   20  00000022  7000                  moveq    #0,d0
+   21  _exit:
+   22  00000024  4E75                  rts     
+   23  00000026  4E71                  nop     
+   24  
+   25  ; ──── SECTION hunk_1, DATA (hunk 1, 32 bytes, mem=CHIP) ────
+   26  
+   27  00000000                        dc.b     "dos.library",0
+   28  0000000C  01800FFF              dc.l     $01800FFF
+   29  00000010                        dc.b     "topaz.font",0
+   30  0000001B                        dc.b     $08
+   31  0000001C  00000000              dc.l     $00000000  ; -> hunk_0
+   32  
+   33  ; ──── SECTION hunk_2, BSS (hunk 2, 16 bytes, mem=ANY) ────
+   34  
+   35  00000000                        ds.b     16
