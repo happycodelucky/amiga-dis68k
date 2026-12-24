@@ -1,0 +1,125 @@
+# dis68k: audit and task list
+
+Audited 2026-12-23 at commit `dd4cfec`. This is the working plan. It replaces the missing `.claude/plans/tender-finding-narwhal.md` that `CLAUDE.md` still points to.
+
+**Finish line (proposed v1.0):** the listing is correct for real 68000-68030 programs, code and data are separated, OS calls carry the right names, and the output reassembles to the same bytes. FPU, MMU and 68040/060 support, object files and overlays come after 1.0.
+
+## Where things stand
+
+| Area | State | Evidence |
+|---|---|---|
+| 68000 decoding of legal opcodes | Good, one bug | Of 65,536 opcodes, no legal one is missing and 8 are misdecoded |
+| Rejecting illegal opcodes | Weak | 4,249 illegal opcodes are shown as instructions |
+| 68010/68020+ | Partial, buggy | See M3 |
+| Hunk parsing | Basics work | Chip/fast swapped; some valid files rejected or misread |
+| OS call names | **Unreliable** | 123 of 282 table entries are wrong; every A6 call is assumed to be exec |
+| Labels and relocations | Partial | 606 labels referenced but never defined in the 83 KB fixture |
+| Code/data separation | None | Strings and zero padding are printed as instructions |
+| Robustness | Good | No panics in 200,000 mutated files and 2,000,000 random decodes |
+| Tests | 106 tests + 1 doctest pass | Some assert wrong values, so green does not mean correct |
+
+How it was checked: a separately written table of legal 68000 opcodes, compared with the decoder over all 65,536 first words; hand-built hunk files; the AmigaOS `.fd` function lists from amitools; and a read-through of the listing for `test_multi_hunk.exe`. No third-party 68k disassembler was available, so the 68020+ findings rest on the published encodings and still need an external cross-check (T0.3).
+
+Sizes: S is under about 50 lines, M is one module, L spans several modules.
+
+---
+
+## M0: Make the tests trustworthy
+
+Do this first. The LVO errors survived because the table and its tests came from the same wrong document.
+
+- [ ] **T0.1 Opcode legality sweep (M).** Add a test that checks all 65,536 first words against an independent legality table (mask, match, allowed EA classes). *Done when:* it runs in `cargo test`, with today's failures listed as known and the list shrinking to zero in M1.
+- [ ] **T0.2 Snapshot tests (S).** Nothing in the test suite reads `tests/fixtures/`. Add full-listing snapshots for the fixtures and for small hand-built hunk files.
+- [ ] **T0.3 External cross-check (M).** Compare decoded text and length with an independent tool (vasm, Musashi or Capstone) for each CPU. Needs a tool installed; keep it optional locally and run it in CI.
+- [ ] **T0.4 Replace the fixtures (S).** `test_startup.exe` is malformed: its code size includes the `HUNK_END` word, so the listing ends with a bogus `ori.b #$F2,d0`. `test_multi_hunk.exe` is DMS, a third-party 1989-93 program; confirm it may be redistributed or replace it with a program built from our own source.
+- [ ] **T0.5 CI (S).** Add clippy with warnings denied (11 library warnings today), `cargo fmt --check`, and a `wasm32-unknown-unknown` build of the library.
+- [ ] **T0.6 Correct the docs (S).** `CLAUDE.md` says 39 tests and "Phase 3 not started"; `README.md` says 102 tests and its library example no longer compiles (`generate_listing` takes three arguments); `IMPLEMENTATION_NOTES.md` lists finished work as missing. Point `CLAUDE.md` here.
+
+## M1: Fix wrong output
+
+These produce incorrect results today. All were reproduced except where marked *(by reading)*.
+
+### Symbols
+- [ ] **T1.1 Rebuild the LVO tables (M).** Wrong entries: exec 36 of 115 (-318 to -546), dos 26 of 62 (from -168), graphics 36 of 47 (from -198), intuition 25 of 58 (from -252). Example: exec -414 is `CloseLibrary`, but we print `WaitIO`. Generate the tables from `.fd` files, and correct `docs/research/amiga-system-symbols.md`. *Files:* `symbols/amiga.rs`. *Done when:* every entry matches the `.fd` order, and the test asserting `CloseLibrary` = -504 is gone.
+- [ ] **T1.2 Stop guessing exec (S).** Until T4.3 exists, name an A6 call only when A6 was visibly loaded from address 4; otherwise leave it unnamed. In the fixture, `jsr (-30,a6)` at `$138` is dos `Open` but is labelled `Supervisor`.
+
+### Hunk parser (`hunk/parser.rs`, `hunk/types.rs`)
+- [ ] **T1.3 Chip and fast are swapped (S).** Bit 30 is chip and bit 31 is fast. The fixture's chip hunk is reported as `FAST`.
+- [ ] **T1.4 `0x3F7` in executables (S).** In a load file this ID means RELOC32SHORT (a V37 quirk). We read it as 32-bit data and reject the file.
+- [ ] **T1.5 `0x3FD` in executables (S)** *(by reading)*. `HUNK_RELRELOC32` uses 16-bit fields in load files; we skip it as 32-bit. Sources disagree on whether `0x3FD` or `0x3FE` carries this name, so check `doshunks.h` first.
+- [ ] **T1.6 Missing `HUNK_END` (S).** The next CODE/DATA/BSS block must start a new hunk. Today both hunks get index 0.
+- [ ] **T1.7 Hunk names are lost (S).** `HUNK_NAME` before its hunk is dropped.
+- [ ] **T1.8 Hunk type flags and unknown IDs (S).** A debug hunk with bit 29 set aborts the parse. Treat unknown high IDs as skippable debug data, and decide on a policy for bit 29.
+- [ ] **T1.9 Size table length (S)** *(by reading)*. Read `last - first + 1` entries, not the table-size field; they differ in overlay files.
+- [ ] **T1.10 Validate relocations (S).** Offsets past the end of the hunk and nonexistent target hunks are accepted silently. Report them as warnings.
+
+### Decoder (`m68k/decode.rs`)
+- [ ] **T1.11 `CHK Dx,D4` decodes as `EXT.W` (S).** The EXT mask `0xFEB8` ignores bit 8. Affects `$4980`-`$4987`.
+- [ ] **T1.12 Check addressing modes (M).** Give each instruction its allowed EA classes and reject the rest. Removes the 4,249 false instructions, such as `lea d0,a0` and `clr.l a0`. Some modes (`tst` on An, PC-relative or immediate; `cmpi` on PC-relative) become legal on the 68020.
+- [ ] **T1.13 `dc.w` swallows bytes (S).** For 168 opcodes (illegal `move.b <ea>,An`) the extension words are consumed but only the first word is printed, so bytes vanish. Rewind before emitting `dc.w`.
+- [ ] **T1.14 `CAS` registers and sizes (S).** The compare register is read from the wrong bits: `cas.l d1,d2,(a0)` prints `d0,d2`. `CAS.B` and `CAS.W` are not recognised, and `MOVES.L` is decoded as `CAS.W`.
+- [ ] **T1.15 Suppressed base registers (S).** Full-format addressing prints `a0` or `pc` when the base is suppressed. Print `za0`/`zpc` or omit the base.
+- [ ] **T1.16 68000 scale bits (S)** *(by reading)*. In 68000/68010 mode the scale field is still printed as `*2`, `*4` or `*8`.
+
+### Output (`output/`)
+- [ ] **T1.17 Data bytes dropped after strings (S).** The byte after an odd-length string is skipped even when it is not zero.
+- [ ] **T1.18 Invalid `dc.w #$F200` (S).** Data directives must not carry `#`.
+- [ ] **T1.19 Bit field width 32 prints as 0 (S).** `bftst d0{0:0}` should be `{0:32}`.
+- [ ] **T1.20 `PACK`/`UNPK` adjustment (S).** `$FFF0` prints as `$FFFFFFF0`.
+- [ ] **T1.21 Broken pipe panic (S).** `dis68k file | head` panics. Write through a locked handle and exit quietly on `BrokenPipe`.
+
+## M2: Labels, relocations and cross-references
+
+- [ ] **T2.1 Address by hunk and offset (M).** Resolvers take a bare `u32`, so offset `$10` in hunk 0 and hunk 2 are indistinguishable. Introduce `(hunk, offset)` addresses through `SymbolResolver`. *Blocks the rest of M2 and M4.*
+- [ ] **T2.2 Use relocations in code (M).** 42 absolute `jsr`/`jmp` operands in the fixture print as raw numbers, and code relocations are ignored. Resolve each to a label in its target hunk. Only relocated absolute operands should create labels.
+- [ ] **T2.3 Labels for every reference (M).** Cover `lea`, `pea`, `move` and other operands, PC-relative operands (about 930 unresolved in the fixture) and long branches, which are currently skipped.
+- [ ] **T2.4 No undefined labels (S).** Targets inside another instruction must print as `label+n` or an `equ`.
+- [ ] **T2.5 Labels in data and BSS (M).** Print symbols and labels at their offsets, splitting strings, longwords and `ds.b` around them. Show reserved space beyond stored data.
+- [ ] **T2.6 Merge the duplicate formatters (S).** `format_instruction` and `format_instruction_with_resolver` are near copies.
+
+## M3: Complete 68010-68030 integer support
+
+Mnemonics exist in `instruction.rs` for several of these but nothing decodes them. An undecoded instruction also makes its extension words print as code.
+
+- [ ] **T3.1 `MULU.L`, `MULS.L`, `DIVU.L`, `DIVS.L`, `DIVUL`, `DIVSL` (M).** Highest value: compilers targeting the 68020 emit these often.
+- [ ] **T3.2 68010 set (M).** `MOVEC` (with control register names), `MOVES`, `RTD`, `MOVE` from CCR, `BKPT` (currently printed as `pea a1`).
+- [ ] **T3.3 `CHK.L`, `CHK2`, `CMP2`, `CAS2` (M).** `CHK.L` currently prints as `clr.b`.
+- [ ] **T3.4 `CALLM`, `RTM` (S).** 68020 only.
+- [ ] **T3.5 `TRAPcc` size suffix (S).** The word and long forms print identically.
+- [ ] **T3.6 Per-CPU availability (S).** `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM`, `MOVEP` on the 68060 and others. Use a set of supported CPUs, and fill in `cpu_required`, which is often wrong for 68020 addressing modes.
+
+## M4: Analysis
+
+- [ ] **T4.1 Follow control flow (L).** Trace from the entry point, relocated code pointers and symbols; treat unreached bytes as data. *Done when:* text and zero padding in the fixture no longer appear as instructions.
+- [ ] **T4.2 Data inside code hunks (M).** Share string, longword and fill detection with data hunks. Collapse long zero runs, escape quotes, and accept ESC, tab and newline in strings.
+- [ ] **T4.3 Track library bases (L).** Follow A6 from address 4, through `OpenLibrary` with a known name, to the slot where the base is saved and back. The fixture shows the pattern: `move.l d0,(27800,a4)` at `$40`, then `movea.l (27800,a4),a6` at `$116`. *Done when:* each of its 157 A6 calls is correctly named or left unnamed.
+- [ ] **T4.4 Jump tables (M).** Recognise `jmp (d8,pc,Xn)` and offset tables so their targets are traced.
+- [ ] **T4.5 More libraries (S each).** gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse, and device vectors.
+- [ ] **T4.6 Hardware and structure names (M).** Custom chip registers (`$DFF000`), CIA registers and common exec offsets.
+- [ ] **T4.7 Functions and cross-references (M).** Mark function starts and list callers.
+
+## M5: Reassemblable output and release
+
+- [ ] **T5.1 Reassembly mode (L).** Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns.
+- [ ] **T5.2 Round-trip test (M).** Disassemble, assemble with vasm, and compare bytes for every fixture. This is the strongest correctness check available.
+- [ ] **T5.3 CLI polish (S).** Entry points and address ranges, a user symbol file, JSON output, and `--verbose` that does something outside `--hunk-info`.
+- [ ] **T5.4 Release (S).** Licence file, crate metadata, API docs, changelog and prebuilt binaries.
+
+## After 1.0
+
+- [ ] FPU (68881/68882, 68040, 68060).
+- [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, and `LPSTOP`.
+- [ ] Object files and libraries (`HUNK_UNIT`, `HUNK_LIB`, `HUNK_INDEX`) with `HUNK_EXT` parsed.
+- [ ] Overlay executables, which currently stop at the overlay hunk.
+- [ ] `HUNK_DEBUG` line information. Only the last debug block per hunk is kept today.
+- [ ] WASM front end.
+
+## Order
+
+M0 and M1 first; T1.1 is worth doing on day one. T2.1 must land before the rest of M2 and before T4.1 and T4.3. M3 is independent and can run alongside M2. T5.2 can start as soon as M2 is done, and will find bugs the other tests miss.
+
+## Sources
+
+- LVO order: amitools [`exec`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/exec_lib.fd), [`dos`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/dos_lib.fd), [`graphics`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/graphics_lib.fd), [`intuition`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/intuition_lib.fd)
+- Hunk rules: [amitools `HunkReader.py`](https://github.com/cnvogelg/amitools/blob/main/amitools/binfmt/hunk/HunkReader.py), [hunk format wiki](http://amiga-dev.wikidot.com/file-format:hunk)
+- Encodings: [M68000 Family Programmer's Reference Manual](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf) (cited for the implementer; not re-read during this audit)
