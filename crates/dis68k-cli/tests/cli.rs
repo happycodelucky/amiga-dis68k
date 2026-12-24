@@ -136,6 +136,11 @@ fn verbose_describes_the_result() {
         "Hunk 0: 28 bytes of code, 12 of text, 0 of other data, 0 not stored; 1 functions\n\
          Library calls: 1 named, 0 not named\n"
     );
+    let plain = dis68k("test_startup.exe", &["--verbose", "--no-symbols"]);
+    assert_eq!(
+        plain.stderr,
+        "Hunk 0: 28 bytes of code, 12 of text, 0 of other data, 0 not stored\n"
+    );
     let quiet = dis68k("test_startup.exe", &[]);
     assert_eq!(quiet.stderr, "");
     assert_eq!(quiet.stdout, run.stdout);

@@ -630,9 +630,11 @@ impl Program<'_> {
         let mut states = States::new();
         let mut queue = Queue::default();
         for &function in self.flow.functions.keys() {
-            let state = if self.flow.entries.contains(&function) {
+            let state = if self.flow.start == Some(function) {
                 State::unknown()
-            } else if self.flow.pointers.contains(&function) {
+            } else if self.flow.entries.contains(&function)
+                || self.flow.pointers.contains(&function)
+            {
                 self.called_from_anywhere()
             } else {
                 continue;

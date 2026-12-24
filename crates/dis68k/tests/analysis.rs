@@ -494,6 +494,69 @@ fn entries_lead_to_code() {
 }
 
 #[test]
+fn wrong_entry_does_not_hide_the_program() {
+    // Offset 2 is inside the first instruction, and also decodes
+    let words = [0x2C78, 0x0004, 0x4EAE, 0xFFE2, 0x4E75, 0x4E71];
+    let file = parse_hunk_file(&build(&[code(&words)])).unwrap();
+    let list = |entries: Vec<HunkAddress>| {
+        let options = ListingOptions {
+            entries,
+            ..Default::default()
+        };
+        let result = disassemble(&file, &options, Some(&LvoResolver));
+        let lines = result.lines(&file, &options).into_iter();
+        let lines: Vec<_> = lines.map(|line| line.text).collect();
+        (lines, result.failed_entries)
+    };
+    let wrong = HunkAddress { hunk: 0, offset: 2 };
+    let (lines, failed) = list(vec![wrong]);
+    assert_eq!(failed, [wrong]);
+    assert_eq!(lines, list(vec![]).0);
+}
+
+#[test]
+fn entry_keeps_library_names_in_the_functions_it_calls() {
+    let words = [
+        0x49F9, 0, 0, //      00 lea     variables,a4
+        0x2C78, 0x0004, //    06 movea.l 4.w,a6
+        0x43FA, 0x0020, //    0A lea     name(pc),a1
+        0x4EAE, 0xFDD8, //    0E jsr     OpenLibrary(a6)
+        0x2940, 0x0008, //    12 move.l  d0,8(a4)
+        0x610A, //            16 bsr.s   $22
+        0x6106, //            18 bsr.s   $20
+        0x4E75, //            1A rts
+        0x6104, 0x4E75, //    1C callback: bsr.s $22; rts
+        0x4E75, //            20 rts
+        0x2C6C, 0x0008, //    22 movea.l 8(a4),a6
+        0x4EEE, 0xFFC4, //    26 jmp     -60(a6)
+        0x4E71, //            2A
+    ];
+    let mut words = words.to_vec();
+    words.extend(text("dos.library\0"));
+    let first = TestHunk {
+        relocations: &[(1, 2)],
+        ..code(&words)
+    };
+    let variables = TestHunk {
+        kind: BSS,
+        alloc: Some(4),
+        ..Default::default()
+    };
+    let file = parse_hunk_file(&build(&[first, variables])).unwrap();
+    let options = ListingOptions {
+        entries: vec![HunkAddress {
+            hunk: 0,
+            offset: 0x1C,
+        }],
+        ..Default::default()
+    };
+    let result = disassemble(&file, &options, Some(&LvoResolver));
+    let comments = result.hunks[0].rows.iter().flat_map(|row| &row.comments);
+    let comments: Vec<_> = comments.collect();
+    assert_eq!(comments, ["_LVOOpenLibrary", "_LVOOutput"]);
+}
+
+#[test]
 fn every_byte_is_listed_once_in_random_programs() {
     // xorshift, so that failures can be repeated
     let mut state = 0x9E37_79B9_7F4A_7C15u64;

@@ -27,7 +27,9 @@ pub(crate) struct Flow {
     /// Where functions start, and the instructions that call each of them. The
     /// program's entry and code that only a pointer refers to have no callers.
     pub functions: BTreeMap<HunkAddress, BTreeSet<HunkAddress>>,
-    /// Where the system or the caller starts the program.
+    /// Where the system starts the program.
+    pub start: Option<HunkAddress>,
+    /// The start, and the other entries that the caller named.
     pub entries: BTreeSet<HunkAddress>,
     /// Locations whose address the program takes, so that code which cannot be
     /// followed may call them.
@@ -178,12 +180,18 @@ impl Tracer<'_> {
             hunk: hunk.index,
             offset: 0,
         });
+        self.flow.start = start;
+        // Each is followed to the end before the next, so that a wrong entry
+        // cannot hide code that is certain
         for &entry in start.iter().chain(entries) {
+            if let Found::Nothing = self.look_at(entry, &BTreeMap::new()) {
+                continue;
+            }
             self.flow.functions.entry(entry).or_default();
             self.flow.entries.insert(entry);
             self.certain.push(entry);
+            self.follow_certain();
         }
-        self.follow_certain();
 
         // Everything that instructions point to comes first, because it is
         // the best evidence of what is data

@@ -224,17 +224,21 @@ fn summary(disassembly: &Disassembly<'_>, options: &dis68k::ListingOptions) -> S
             let rows = part.rows.iter().filter(|row| kinds.contains(&row.kind));
             rows.map(|row| row.size).sum()
         };
-        let functions = part.rows.iter().filter(|row| row.function.is_some());
-        let _ = writeln!(
+        let _ = write!(
             out,
-            "Hunk {}: {} bytes of code, {} of text, {} of other data, {} not stored; {} functions",
+            "Hunk {}: {} bytes of code, {} of text, {} of other data, {} not stored",
             hunk.index,
             size(&[RowKind::Instruction]),
             size(&[RowKind::Text]),
             size(&[RowKind::Data, RowKind::Fill]),
             size(&[RowKind::Reserved]),
-            functions.count(),
         );
+        // Functions are not marked without symbols
+        if options.symbols {
+            let functions = part.rows.iter().filter(|row| row.function.is_some());
+            let _ = write!(out, "; {} functions", functions.count());
+        }
+        out.push('\n');
         for row in &part.rows {
             let call = row.comments.iter().any(|c| c.starts_with("_LVO"));
             named += usize::from(call);
