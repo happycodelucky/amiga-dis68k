@@ -145,6 +145,9 @@ fn format_operand(
         Operand::Sr => "sr".to_string(),
         Operand::Usp => "usp".to_string(),
         Operand::BitField { offset, width } => format_bitfield(offset, width),
+        Operand::DataRegisterPair(first, second) => format!("d{first}:d{second}"),
+        Operand::IndirectPair(first, second) => format!("({first}):({second})"),
+        Operand::ControlRegister(register) => register.name().to_string(),
     }
 }
 

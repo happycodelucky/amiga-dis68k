@@ -170,7 +170,7 @@ Example: `JSR (-552,A6)` = `0x4EAE 0xFDD8`
 
 ### Opcode Sweep
 
-`tests/opcode_sweep.rs` decodes all 65,536 first words for the 68000 and 68020 and compares legality, mnemonic and length with a table written separately from the decoder. Keep it independent: correct it from the manual, never from the decoder's output.
+`tests/opcode_sweep.rs` decodes all 65,536 first words for the 68000, 68010, 68020 and 68030 and compares legality, mnemonic and length with a table written separately from the decoder. Keep it independent: correct it from the manual, never from the decoder's output.
 
 ### Fixtures and Snapshots
 
@@ -182,7 +182,5 @@ See [TASKS.md](TASKS.md). The largest are:
 
 1. **No flow analysis.** The disassembler walks bytes in order, so data inside code hunks is printed as instructions.
 2. **Only exec calls are named,** and only where A6 was visibly loaded from address 4.
-3. **Code relocations are ignored.** Absolute operands print as raw numbers.
-4. **Missing 68010/68020 instructions,** including the long multiply and divide forms and `MOVEC`.
-5. **No FPU, MMU or 68040/68060 instructions.**
-6. **HUNK_EXT is skipped.**
+3. **No FPU, MMU or 68040/68060 instructions.**
+4. **HUNK_EXT is skipped.**

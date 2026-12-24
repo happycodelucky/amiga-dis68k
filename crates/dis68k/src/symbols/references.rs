@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::hunk::types::Hunk;
 use crate::m68k::addressing::EffectiveAddress;
-use crate::m68k::instruction::{Instruction, Mnemonic, Operand, Size};
+use crate::m68k::instruction::{Instruction, Operand, Size};
 use crate::output::formatter::OperandPart;
 
 /// A location in a loaded program: a byte offset within one hunk.
@@ -206,12 +206,7 @@ fn operand_longword(inst: &Instruction, index: usize, part: OperandPart) -> Opti
             return Some((at, *value));
         }
         EffectiveAddress::Immediate(value) if part == OperandPart::Main => {
-            // TRAPcc has no size, so tell its two forms apart by their length
-            let is_long = match inst.mnemonic {
-                Mnemonic::Trapcc => inst.size_bytes == 6,
-                _ => inst.size == Some(Size::Long),
-            };
-            return is_long.then_some((at, *value));
+            return (inst.size == Some(Size::Long)).then_some((at, *value));
         }
         EffectiveAddress::AddressBaseDisplacement { base_disp, .. }
         | EffectiveAddress::PcBaseDisplacement { base_disp, .. } => (*base_disp, 0),

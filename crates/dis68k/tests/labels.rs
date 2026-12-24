@@ -318,7 +318,7 @@ fn relocated_outer_displacements_and_long_immediates() {
             "move.l ([dat_0000,a0],dat_0004),d0",
             "move.l ([8,a0],dat_0004),d0",
             "link.l a0,#dat_0004",
-            "trapt #dat_0004",
+            "trapt.l #dat_0004",
             "nop",
         ]
     );

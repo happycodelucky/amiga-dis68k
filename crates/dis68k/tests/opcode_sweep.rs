@@ -35,7 +35,7 @@ enum Expect {
     /// Mnemonic (without condition or size) and length in words, given that
     /// every extension word is zero.
     Inst(&'static str, u16),
-    /// A real instruction that is not implemented yet (TASKS.md, M3 and FPU).
+    /// A real instruction that is not implemented yet (the FPU).
     /// It must come out as data, never as some other instruction.
     Pending,
 }
@@ -60,7 +60,10 @@ fn ea(mode: u16, reg: u16, size: u16, allowed: u16) -> Option<u16> {
     })
 }
 
-fn expected(op: u16, is_020: bool) -> Expect {
+/// `cpu` is 0 for the 68000, 1 for the 68010, 2 for the 68020 and 3 for the
+/// 68030.
+fn expected(op: u16, cpu: u8) -> Expect {
+    let (is_010, is_020) = (cpu >= 1, cpu >= 2);
     let (mode, reg) = ((op >> 3) & 7, op & 7);
     let size = (op >> 6) & 3;
     let opmode = (op >> 6) & 7;
@@ -71,10 +74,8 @@ fn expected(op: u16, is_020: bool) -> Expect {
         Some(words) => Inst(name, 1 + words + extra),
         None => Illegal,
     };
-    let pending = |allowed| match ea(mode, reg, 1, allowed) {
-        Some(_) if is_020 => Pending,
-        _ => Illegal,
-    };
+    // One that a later CPU added.
+    let added = |present, inst| if present { inst } else { Illegal };
 
     match op >> 12 {
         0x0 => {
@@ -92,15 +93,16 @@ fn expected(op: u16, is_020: bool) -> Expect {
             }
             if size == 3 {
                 return match hi {
-                    0..=2 => pending(CTRL),                            // CHK2, CMP2
-                    3 => pending(DN | AN | CTRL),                      // RTM, CALLM
-                    _ if hi != 5 && op & 0x3F == 0x3C => pending(IMM), // CAS2
-                    _ if is_020 => with_ea("cas", 0, MEM_ALT, 1),
-                    _ => Illegal,
+                    // With a zero extension word this is CMP2, not CHK2
+                    0..=2 => added(is_020, with_ea("cmp2", 0, CTRL, 1)),
+                    3 if mode < 2 => added(cpu == 2, Inst("rtm", 1)),
+                    3 => added(cpu == 2, with_ea("callm", 0, CTRL, 1)),
+                    6 | 7 if op & 0x3F == 0x3C => added(is_020, Inst("cas2", 3)),
+                    _ => added(is_020, with_ea("cas", 0, MEM_ALT, 1)),
                 };
             }
             if hi == 7 {
-                return pending(MEM_ALT); // MOVES
+                return added(is_010, with_ea("moves", 0, MEM_ALT, 1));
             }
             let name = ["ori", "andi", "subi", "addi", "", "eori", "cmpi"][hi as usize];
             if op & 0x3F == 0x3C {
@@ -140,14 +142,15 @@ fn expected(op: u16, is_020: bool) -> Expect {
             0x4E71 => Inst("nop", 1),
             0x4E72 => Inst("stop", 2),
             0x4E73 => Inst("rte", 1),
-            0x4E74 | 0x4E7A | 0x4E7B if is_020 => Pending, // RTD, MOVEC
+            0x4E74 => added(is_010, Inst("rtd", 2)),
+            0x4E7A | 0x4E7B => added(is_010, Inst("movec", 2)),
             0x4E75 => Inst("rts", 1),
             0x4E76 => Inst("trapv", 1),
             0x4E77 => Inst("rtr", 1),
             0x4AFC => Inst("illegal", 1),
             0x4808..=0x480F if is_020 => Inst("link", 3),
             0x4840..=0x4847 => Inst("swap", 1),
-            0x4848..=0x484F if is_020 => Pending, // BKPT
+            0x4848..=0x484F => added(is_010, Inst("bkpt", 1)),
             0x4880..=0x4887 | 0x48C0..=0x48C7 => Inst("ext", 1),
             0x49C0..=0x49C7 if is_020 => Inst("extb", 1),
             0x4E40..=0x4E4F => Inst("trap", 1),
@@ -156,11 +159,11 @@ fn expected(op: u16, is_020: bool) -> Expect {
             0x4E60..=0x4E6F => Inst("move", 1),
             _ if op & 0x1C0 == 0x1C0 => with_ea("lea", 2, CTRL, 0),
             _ if op & 0x1C0 == 0x180 => with_ea("chk", 1, DATA, 0),
-            _ if op & 0x1C0 == 0x100 => pending(DATA), // CHK.L
+            _ if op & 0x1C0 == 0x100 => added(is_020, with_ea("chk", 2, DATA, 0)),
             _ if op & 0x100 != 0 => Illegal,
             _ => match op & 0xFFC0 {
                 0x40C0 => with_ea("move", 1, DATA_ALT, 0),
-                0x42C0 => pending(DATA_ALT), // MOVE from CCR
+                0x42C0 => added(is_010, with_ea("move", 1, DATA_ALT, 0)),
                 0x44C0 | 0x46C0 => with_ea("move", 1, DATA, 0),
                 0x4000 | 0x4040 | 0x4080 => with_ea("negx", size, DATA_ALT, 0),
                 0x4200 | 0x4240 | 0x4280 => with_ea("clr", size, DATA_ALT, 0),
@@ -173,7 +176,9 @@ fn expected(op: u16, is_020: bool) -> Expect {
                 0x4A40 | 0x4A80 if is_020 => with_ea("tst", size, ALL, 0),
                 0x4A00 | 0x4A40 | 0x4A80 => with_ea("tst", size, DATA_ALT, 0),
                 0x4AC0 => with_ea("tas", 0, DATA_ALT, 0),
-                0x4C00 | 0x4C40 => pending(DATA), // MULx.L, DIVx.L
+                // A zero extension word means unsigned, with 32-bit results
+                0x4C00 => added(is_020, with_ea("mulu", 2, DATA, 1)),
+                0x4C40 => added(is_020, with_ea("divu", 2, DATA, 1)),
                 0x4C80 | 0x4CC0 => with_ea("movem", 1, CTRL | POST, 1),
                 0x4E80 => with_ea("jsr", 2, CTRL, 0),
                 0x4EC0 => with_ea("jmp", 2, CTRL, 0),
@@ -270,7 +275,7 @@ fn expected(op: u16, is_020: bool) -> Expect {
     }
 }
 
-fn sweep(cpu: CpuVariant, is_020: bool) {
+fn sweep(cpu: CpuVariant, level: u8) {
     // kind of disagreement -> (how many, first opcode)
     let mut failures: BTreeMap<String, (u32, u16)> = BTreeMap::new();
 
@@ -291,7 +296,7 @@ fn sweep(cpu: CpuVariant, is_020: bool) {
             Ok(inst) => Inst(inst.mnemonic.name(), inst.size_bytes as u16 / 2),
             Err(_) => Illegal,
         };
-        let wanted = match expected(op, is_020) {
+        let wanted = match expected(op, level) {
             Pending => Illegal,
             other => other,
         };
@@ -315,10 +320,53 @@ fn sweep(cpu: CpuVariant, is_020: bool) {
 
 #[test]
 fn every_68000_opcode() {
-    sweep(CpuVariant::M68000, false);
+    sweep(CpuVariant::M68000, 0);
+}
+
+#[test]
+fn every_68010_opcode() {
+    sweep(CpuVariant::M68010, 1);
 }
 
 #[test]
 fn every_68020_opcode() {
-    sweep(CpuVariant::M68020, true);
+    sweep(CpuVariant::M68020, 2);
+}
+
+/// The same integer set without CALLM and RTM.
+#[test]
+fn every_68030_opcode() {
+    sweep(CpuVariant::M68030, 3);
+}
+
+/// `cpu_required` must be the first CPU that decodes the bytes the same way.
+#[test]
+fn cpu_required_is_the_first_that_decodes_it() {
+    const CPUS: [CpuVariant; 3] = [CpuVariant::M68000, CpuVariant::M68010, CpuVariant::M68020];
+    // Zero, scaled index, full format, a 68020 control register, 64-bit
+    // multiply, and MOVES or CHK2 with an address register
+    for ext in [0u16, 0x0204, 0x0170, 0x0002, 0x1402, 0x9800] {
+        for op in 0..=0xFFFFu16 {
+            let mut bytes = op.to_be_bytes().to_vec();
+            bytes.extend(ext.to_be_bytes());
+            bytes.extend(ext.to_be_bytes());
+            bytes.extend([0u8; 20]);
+            let on = |cpu| {
+                let inst = decode_instruction(&bytes, 0, 0, cpu).ok()?;
+                (inst.mnemonic != Mnemonic::Dc).then_some((
+                    inst.mnemonic,
+                    inst.operands,
+                    inst.size_bytes,
+                    inst.cpu_required,
+                ))
+            };
+            let Some(newest) = on(CpuVariant::M68020) else {
+                continue;
+            };
+            let first = CPUS
+                .into_iter()
+                .find(|&cpu| on(cpu).as_ref() == Some(&newest));
+            assert_eq!(first, Some(newest.3), "${op:04X} ${ext:04X}: {newest:?}");
+        }
+    }
 }

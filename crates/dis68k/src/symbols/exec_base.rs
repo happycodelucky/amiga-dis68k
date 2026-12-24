@@ -67,6 +67,9 @@ fn ends_straight_line(inst: &Instruction) -> bool {
         | Mnemonic::Rts
         | Mnemonic::Rte
         | Mnemonic::Rtr
+        | Mnemonic::Rtd
+        | Mnemonic::Callm
+        | Mnemonic::Rtm
         | Mnemonic::Illegal
         | Mnemonic::Dc
         | Mnemonic::TrapA => true,
@@ -92,7 +95,7 @@ fn may_change_a6(inst: &Instruction) -> bool {
         )
     });
     let writes_a6 = match inst.mnemonic {
-        Mnemonic::Cmpa | Mnemonic::Tst => false,
+        Mnemonic::Cmpa | Mnemonic::Tst | Mnemonic::Cmp2 | Mnemonic::Chk2 => false,
         Mnemonic::Exg | Mnemonic::Link | Mnemonic::Unlk => inst.operands.iter().any(is_a6),
         // The destination is always the last operand
         _ => inst.operands.last().is_some_and(is_a6),
@@ -122,7 +125,7 @@ mod tests {
         let mut tracker = ExecBaseTracker::new();
         let mut offset = 0;
         while offset < bytes.len() {
-            let inst = decode_instruction(&bytes, offset, 0, CpuVariant::M68000).unwrap();
+            let inst = decode_instruction(&bytes, offset, 0, CpuVariant::M68020).unwrap();
             tracker.step(&inst, false);
             offset += inst.size_bytes as usize;
         }
@@ -154,6 +157,7 @@ mod tests {
         assert!(known_after(&[0x2F0E])); // move.l a6,-(sp)
         assert!(known_after(&[0x6702])); // beq.s: falls through
         assert!(known_after(&[0x4CDF, 0x3FFF])); // movem.l (sp)+,d0-d7/a0-a5
+        assert!(known_after(&[0x04D0, 0xE000])); // cmp2.l (a0),a6
     }
 
     #[test]
@@ -165,6 +169,7 @@ mod tests {
         assert!(!known_after(&[0xCD4D])); // exg a6,a5
         assert!(!known_after(&[0x588E])); // addq.l #4,a6
         assert!(!known_after(&[0x201E])); // move.l (a6)+,d0
+        assert!(!known_after(&[0x4E7A, 0xE800])); // movec.l usp,a6
     }
 
     #[test]
@@ -172,5 +177,7 @@ mod tests {
         assert!(!known_after(&[0x4E75])); // rts
         assert!(!known_after(&[0x6100, 0x0010])); // bsr.w
         assert!(!known_after(&[0x4E90])); // jsr (a0)
+        assert!(!known_after(&[0x4E74, 0x0004])); // rtd #4
+        assert!(!known_after(&[0x06D0, 0x0000])); // callm #0,(a0)
     }
 }

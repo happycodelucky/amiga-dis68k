@@ -1,4 +1,4 @@
-use super::addressing::EffectiveAddress;
+use super::addressing::{EffectiveAddress, IndexRegister};
 use super::variants::CpuVariant;
 
 /// Operation size suffix (.b, .w, .l).
@@ -124,6 +124,7 @@ pub enum Mnemonic {
     Movem,
     Movep,
     MoveFromSr,
+    MoveFromCcr, // 68010+
     MoveToCcr,
     MoveToSr,
     MoveUsp,
@@ -143,6 +144,8 @@ pub enum Mnemonic {
     Mulu,
     Divs,
     Divu,
+    Divsl, // 68020+ 32-bit dividend, separate remainder
+    Divul, // 68020+ 32-bit dividend, separate remainder
     Neg,
     Negx,
     Ext,
@@ -234,6 +237,9 @@ pub enum Mnemonic {
     Movec, // 68010+ move control register
     Moves, // 68010+ move address space
     Rtd,   // 68010+ return and deallocate
+    Bkpt,  // 68010+ breakpoint
+    Callm, // 68020 only: call module
+    Rtm,   // 68020 only: return from module
     Reset,
 
     // Pseudo-instruction for unrecognized data
@@ -250,6 +256,7 @@ impl Mnemonic {
             Mnemonic::Movem => "movem",
             Mnemonic::Movep => "movep",
             Mnemonic::MoveFromSr => "move",
+            Mnemonic::MoveFromCcr => "move",
             Mnemonic::MoveToCcr => "move",
             Mnemonic::MoveToSr => "move",
             Mnemonic::MoveUsp => "move",
@@ -267,6 +274,8 @@ impl Mnemonic {
             Mnemonic::Mulu => "mulu",
             Mnemonic::Divs => "divs",
             Mnemonic::Divu => "divu",
+            Mnemonic::Divsl => "divsl",
+            Mnemonic::Divul => "divul",
             Mnemonic::Neg => "neg",
             Mnemonic::Negx => "negx",
             Mnemonic::Ext => "ext",
@@ -340,6 +349,9 @@ impl Mnemonic {
             Mnemonic::Movec => "movec",
             Mnemonic::Moves => "moves",
             Mnemonic::Rtd => "rtd",
+            Mnemonic::Bkpt => "bkpt",
+            Mnemonic::Callm => "callm",
+            Mnemonic::Rtm => "rtm",
             Mnemonic::Reset => "reset",
             Mnemonic::Dc => "dc",
             Mnemonic::TrapA => "trapa",
@@ -385,6 +397,75 @@ pub enum Operand {
         offset: BitFieldParam,
         width: BitFieldParam,
     },
+    /// Two data registers, such as the halves of a 64-bit product `d0:d1`
+    /// (68020+).
+    DataRegisterPair(u8, u8),
+    /// The two memory operands of CAS2, such as `(a0):(d1)` (68020+).
+    IndirectPair(IndexRegister, IndexRegister),
+    /// A register that only MOVEC can reach (68010+).
+    ControlRegister(ControlRegister),
+}
+
+/// Registers accessed with MOVEC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlRegister {
+    /// Source function code
+    Sfc,
+    /// Destination function code
+    Dfc,
+    /// User stack pointer
+    Usp,
+    /// Vector base register
+    Vbr,
+    /// Cache control register (68020+)
+    Cacr,
+    /// Cache address register (68020+)
+    Caar,
+    /// Master stack pointer (68020+)
+    Msp,
+    /// Interrupt stack pointer (68020+)
+    Isp,
+}
+
+impl ControlRegister {
+    /// Look up the 12-bit number in MOVEC's extension word.
+    pub fn from_bits(bits: u16) -> Option<Self> {
+        Some(match bits {
+            0x000 => ControlRegister::Sfc,
+            0x001 => ControlRegister::Dfc,
+            0x002 => ControlRegister::Cacr,
+            0x800 => ControlRegister::Usp,
+            0x801 => ControlRegister::Vbr,
+            0x802 => ControlRegister::Caar,
+            0x803 => ControlRegister::Msp,
+            0x804 => ControlRegister::Isp,
+            _ => return None,
+        })
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            ControlRegister::Sfc => "sfc",
+            ControlRegister::Dfc => "dfc",
+            ControlRegister::Usp => "usp",
+            ControlRegister::Vbr => "vbr",
+            ControlRegister::Cacr => "cacr",
+            ControlRegister::Caar => "caar",
+            ControlRegister::Msp => "msp",
+            ControlRegister::Isp => "isp",
+        }
+    }
+
+    /// The first CPU that has this register.
+    pub fn min_cpu(&self) -> CpuVariant {
+        match self {
+            ControlRegister::Sfc
+            | ControlRegister::Dfc
+            | ControlRegister::Usp
+            | ControlRegister::Vbr => CpuVariant::M68010,
+            _ => CpuVariant::M68020,
+        }
+    }
 }
 
 /// A bit field parameter — either an immediate value or a data register.
