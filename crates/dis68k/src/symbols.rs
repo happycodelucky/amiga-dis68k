@@ -8,7 +8,7 @@ pub mod amiga;
 pub mod labels;
 pub mod resolver;
 
+pub use labels::collect_branch_targets;
 pub use resolver::{
     AutoLabelResolver, CompositeResolver, HunkSymbolResolver, LvoResolver, SymbolResolver,
 };
-pub use labels::collect_branch_targets;

@@ -3,16 +3,10 @@ use crate::m68k::instruction::*;
 use crate::symbols::resolver::SymbolResolver;
 
 /// Options controlling assembly output formatting.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct FormatOptions {
     /// Use uppercase mnemonics (MOVE vs move).
     pub uppercase: bool,
-}
-
-impl Default for FormatOptions {
-    fn default() -> Self {
-        FormatOptions { uppercase: false }
-    }
 }
 
 /// A formatted instruction ready for display.
@@ -351,7 +345,6 @@ fn format_ea(ea: &EffectiveAddress) -> String {
         }
 
         // ─── 68020+ Extended Addressing Modes ────────────────────────────────
-
         EffectiveAddress::AddressBaseDisplacement {
             reg,
             base_disp,
@@ -359,7 +352,11 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
-            let base = if *reg == 7 { "sp".to_string() } else { format!("a{reg}") };
+            let base = if *reg == 7 {
+                "sp".to_string()
+            } else {
+                format!("a{reg}")
+            };
             match (index_reg, index_size) {
                 (Some(idx), Some(sz)) => {
                     let idx_str = idx.to_string();
@@ -384,13 +381,26 @@ fn format_ea(ea: &EffectiveAddress) -> String {
         } => {
             let base_str = match reg {
                 Some(r) if *r == 7 => "sp",
-                Some(r) => return format!("([{base_disp},a{r}]{},{})",
-                    format_index_opt(index_reg, index_size, scale), outer_disp),
-                None => return format!("([{base_disp}]{},{})",
-                    format_index_opt(index_reg, index_size, scale), outer_disp),
+                Some(r) => {
+                    return format!(
+                        "([{base_disp},a{r}]{},{})",
+                        format_index_opt(index_reg, index_size, scale),
+                        outer_disp
+                    )
+                }
+                None => {
+                    return format!(
+                        "([{base_disp}]{},{})",
+                        format_index_opt(index_reg, index_size, scale),
+                        outer_disp
+                    )
+                }
             };
-            format!("([{base_disp},{base_str}]{},{})",
-                format_index_opt(index_reg, index_size, scale), outer_disp)
+            format!(
+                "([{base_disp},{base_str}]{},{})",
+                format_index_opt(index_reg, index_size, scale),
+                outer_disp
+            )
         }
 
         EffectiveAddress::AddressMemoryIndirectPre {
@@ -403,13 +413,26 @@ fn format_ea(ea: &EffectiveAddress) -> String {
         } => {
             let base_str = match reg {
                 Some(r) if *r == 7 => "sp",
-                Some(r) => return format!("([{base_disp},a{r}{}],{})",
-                    format_index_opt(index_reg, index_size, scale), outer_disp),
-                None => return format!("([{base_disp}{}],{})",
-                    format_index_opt(index_reg, index_size, scale), outer_disp),
+                Some(r) => {
+                    return format!(
+                        "([{base_disp},a{r}{}],{})",
+                        format_index_opt(index_reg, index_size, scale),
+                        outer_disp
+                    )
+                }
+                None => {
+                    return format!(
+                        "([{base_disp}{}],{})",
+                        format_index_opt(index_reg, index_size, scale),
+                        outer_disp
+                    )
+                }
             };
-            format!("([{base_disp},{base_str}{}],{})",
-                format_index_opt(index_reg, index_size, scale), outer_disp)
+            format!(
+                "([{base_disp},{base_str}{}],{})",
+                format_index_opt(index_reg, index_size, scale),
+                outer_disp
+            )
         }
 
         EffectiveAddress::PcBaseDisplacement {
@@ -417,20 +440,18 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_reg,
             index_size,
             scale,
-        } => {
-            match (index_reg, index_size) {
-                (Some(idx), Some(sz)) => {
-                    let idx_str = idx.to_string();
-                    let sz_str = sz.suffix();
-                    if *scale > 1 {
-                        format!("({base_disp},pc,{idx_str}{sz_str}*{scale})")
-                    } else {
-                        format!("({base_disp},pc,{idx_str}{sz_str})")
-                    }
+        } => match (index_reg, index_size) {
+            (Some(idx), Some(sz)) => {
+                let idx_str = idx.to_string();
+                let sz_str = sz.suffix();
+                if *scale > 1 {
+                    format!("({base_disp},pc,{idx_str}{sz_str}*{scale})")
+                } else {
+                    format!("({base_disp},pc,{idx_str}{sz_str})")
                 }
-                _ => format!("({base_disp},pc)"),
             }
-        }
+            _ => format!("({base_disp},pc)"),
+        },
 
         EffectiveAddress::PcMemoryIndirectPost {
             base_disp,
@@ -439,8 +460,11 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
-            format!("([{base_disp},pc]{},{})",
-                format_index_opt(index_reg, index_size, scale), outer_disp)
+            format!(
+                "([{base_disp},pc]{},{})",
+                format_index_opt(index_reg, index_size, scale),
+                outer_disp
+            )
         }
 
         EffectiveAddress::PcMemoryIndirectPre {
@@ -450,8 +474,11 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
-            format!("([{base_disp},pc{}],{})",
-                format_index_opt(index_reg, index_size, scale), outer_disp)
+            format!(
+                "([{base_disp},pc{}],{})",
+                format_index_opt(index_reg, index_size, scale),
+                outer_disp
+            )
         }
     }
 }
@@ -521,7 +548,7 @@ fn format_register_list(mask: u16, inst: &Instruction) -> String {
     parts.join("/")
 }
 
-fn format_reg_range(parts: &mut Vec<String>, mask: u16, prefix: &str) -> () {
+fn format_reg_range(parts: &mut Vec<String>, mask: u16, prefix: &str) {
     let mut i = 0u8;
     while i < 8 {
         if (mask & (1 << i)) != 0 {
@@ -635,11 +662,8 @@ mod tests {
         inst.condition = Some(Condition::Eq);
         // address=0, target = 0 + 2 + 6 = 8
         let resolver = AutoLabelResolver::from_targets(vec![8]);
-        let fmt = format_instruction_with_resolver(
-            &inst,
-            &FormatOptions::default(),
-            Some(&resolver),
-        );
+        let fmt =
+            format_instruction_with_resolver(&inst, &FormatOptions::default(), Some(&resolver));
         assert_eq!(fmt.mnemonic, "beq");
         assert_eq!(fmt.operands, "loc_0008");
     }
@@ -652,11 +676,7 @@ mod tests {
             vec![Operand::Displacement8(6)],
         );
         inst.condition = Some(Condition::Eq);
-        let fmt = format_instruction_with_resolver(
-            &inst,
-            &FormatOptions::default(),
-            None,
-        );
+        let fmt = format_instruction_with_resolver(&inst, &FormatOptions::default(), None);
         assert_eq!(fmt.operands, "$00000008");
     }
 

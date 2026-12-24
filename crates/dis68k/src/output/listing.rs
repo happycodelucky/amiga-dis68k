@@ -3,10 +3,10 @@ use crate::m68k::addressing::EffectiveAddress;
 use crate::m68k::decode::{decode_instruction, DecodeError};
 use crate::m68k::instruction::{Mnemonic, Operand};
 use crate::m68k::variants::CpuVariant;
+use crate::symbols::labels::collect_branch_targets;
 use crate::symbols::resolver::{
     AutoLabelResolver, CompositeResolver, HunkSymbolResolver, SymbolResolver,
 };
-use crate::symbols::labels::collect_branch_targets;
 
 use super::formatter::{format_instruction, format_instruction_with_resolver, FormatOptions};
 
@@ -94,22 +94,13 @@ pub fn generate_listing(
             options,
             format!(
                 "; ──── SECTION {}, {} (hunk {}, {} bytes, mem={}) ────",
-                name,
-                section_type,
-                hunk.index,
-                hunk.alloc_size,
-                hunk.memory_type
+                name, section_type, hunk.index, hunk.alloc_size, hunk.memory_type
             ),
         );
 
         // Emit symbols as comments
         if !hunk.symbols.is_empty() {
-            push_line(
-                &mut lines,
-                &mut line_num,
-                options,
-                "; Symbols:".to_string(),
-            );
+            push_line(&mut lines, &mut line_num, options, "; Symbols:".to_string());
             for sym in &hunk.symbols {
                 push_line(
                     &mut lines,
@@ -182,12 +173,14 @@ struct ListingResolver<'a> {
 
 impl<'a> SymbolResolver for ListingResolver<'a> {
     fn resolve_lvo(&self, offset: i16) -> Option<String> {
-        self.local.resolve_lvo(offset)
+        self.local
+            .resolve_lvo(offset)
             .or_else(|| self.external.and_then(|e| e.resolve_lvo(offset)))
     }
 
     fn resolve_address(&self, address: u32) -> Option<String> {
-        self.local.resolve_address(address)
+        self.local
+            .resolve_address(address)
             .or_else(|| self.external.and_then(|e| e.resolve_address(address)))
     }
 }
@@ -239,7 +232,7 @@ fn disassemble_code(
 
     while offset < data.len() {
         // Emit label if this address has one
-        if let Some(ref res) = resolver {
+        if let Some(res) = resolver {
             if let Some(label) = res.resolve_address(offset as u32) {
                 push_line(lines, line_num, options, format!("{label}:"));
             }
@@ -379,23 +372,18 @@ fn format_data_section(
         // Check for ASCII string run (at least 4 printable chars ending in null)
         if let Some(str_end) = detect_string(data, offset) {
             let s = String::from_utf8_lossy(&data[offset..str_end]);
-            let text = format_data_line(
-                offset as u32,
-                "dc.b",
-                &format!("\"{s}\",0"),
-                options,
-            );
+            let text = format_data_line(offset as u32, "dc.b", &format!("\"{s}\",0"), options);
             push_line(lines, line_num, options, text);
             offset = str_end + 1; // skip the null terminator
-            // Align to even boundary
-            if offset % 2 != 0 && offset < data.len() {
+                                  // Align to even boundary
+            if !offset.is_multiple_of(2) && offset < data.len() {
                 offset += 1;
             }
             continue;
         }
 
         // Emit as dc.l if aligned and enough bytes
-        if offset % 4 == 0 && offset + 4 <= data.len() {
+        if offset.is_multiple_of(4) && offset + 4 <= data.len() {
             let val = u32::from_be_bytes([
                 data[offset],
                 data[offset + 1],
@@ -427,19 +415,19 @@ fn format_data_section(
             offset += 4;
         } else {
             let byte = data[offset];
-            let text = format_data_line(
-                offset as u32,
-                "dc.b",
-                &format!("${byte:02X}"),
-                options,
-            );
+            let text = format_data_line(offset as u32, "dc.b", &format!("${byte:02X}"), options);
             push_line(lines, line_num, options, text);
             offset += 1;
         }
     }
 }
 
-fn format_data_line(address: u32, directive: &str, value: &str, options: &ListingOptions) -> String {
+fn format_data_line(
+    address: u32,
+    directive: &str,
+    value: &str,
+    options: &ListingOptions,
+) -> String {
     let mut parts = Vec::new();
     if options.show_addresses {
         parts.push(format!("{address:08X}"));

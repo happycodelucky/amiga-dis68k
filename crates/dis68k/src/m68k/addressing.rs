@@ -45,7 +45,6 @@ pub enum EffectiveAddress {
     Immediate(u32),
 
     // ─── 68020+ Extended Addressing Modes ────────────────────────────────
-
     /// (bd,An,Xn.size*scale) — base displacement with scaled index (68020+)
     AddressBaseDisplacement {
         reg: u8,
@@ -56,7 +55,7 @@ pub enum EffectiveAddress {
     },
     /// ([bd,An],Xn.size*scale,od) — memory indirect post-indexed (68020+)
     AddressMemoryIndirectPost {
-        reg: Option<u8>,        // None = base register suppressed
+        reg: Option<u8>, // None = base register suppressed
         base_disp: i32,
         outer_disp: i32,
         index_reg: Option<IndexRegister>,

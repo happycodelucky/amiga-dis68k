@@ -1,9 +1,9 @@
-/// Tests for simple 68020 instructions: EXTB.L, LINK.L, TRAPcc, Bcc.L
+//! Tests for simple 68020 instructions: EXTB.L, LINK.L, TRAPcc, Bcc.L
 
-use dis68k::m68k::decode::decode_instruction;
-use dis68k::m68k::variants::CpuVariant;
-use dis68k::m68k::instruction::{Instruction, Mnemonic, Operand, Size, Condition};
 use dis68k::m68k::addressing::EffectiveAddress;
+use dis68k::m68k::decode::decode_instruction;
+use dis68k::m68k::instruction::{Condition, Instruction, Mnemonic, Operand, Size};
+use dis68k::m68k::variants::CpuVariant;
 
 fn decode_68000(bytes: &[u8]) -> Instruction {
     decode_instruction(bytes, 0, 0, CpuVariant::M68000).unwrap()
@@ -26,7 +26,10 @@ fn test_extb_l_d0() {
     assert_eq!(inst.size_bytes, 2);
     assert_eq!(inst.cpu_required, CpuVariant::M68020);
     assert_eq!(inst.operands.len(), 1);
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::DataDirect(0)));
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::DataDirect(0))
+    );
 }
 
 #[test]
@@ -36,7 +39,10 @@ fn test_extb_l_d7() {
     let inst = decode_68020(&bytes);
 
     assert_eq!(inst.mnemonic, Mnemonic::Extb);
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::DataDirect(7)));
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::DataDirect(7))
+    );
 }
 
 #[test]
@@ -47,7 +53,10 @@ fn test_extb_l_rejected_on_68000() {
 
     assert_eq!(inst.mnemonic, Mnemonic::Dc);
     assert_eq!(inst.size, Some(Size::Word));
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::Immediate(0x49C0)));
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::Immediate(0x49C0))
+    );
 }
 
 // ─── LINK.L Tests ────────────────────────────────────────────────────
@@ -56,8 +65,8 @@ fn test_extb_l_rejected_on_68000() {
 fn test_link_l_a5() {
     // LINK.L a5,#-100: 0x4808 followed by 32-bit displacement
     let bytes = [
-        0x48, 0x0D,              // LINK.L a5
-        0xFF, 0xFF, 0xFF, 0x9C   // -100 as i32
+        0x48, 0x0D, // LINK.L a5
+        0xFF, 0xFF, 0xFF, 0x9C, // -100 as i32
     ];
     let inst = decode_68020(&bytes);
 
@@ -66,8 +75,14 @@ fn test_link_l_a5() {
     assert_eq!(inst.size_bytes, 6);
     assert_eq!(inst.cpu_required, CpuVariant::M68020);
     assert_eq!(inst.operands.len(), 2);
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::AddressDirect(5)));
-    assert_eq!(inst.operands[1], Operand::Ea(EffectiveAddress::Immediate(0xFFFFFF9C)));
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::AddressDirect(5))
+    );
+    assert_eq!(
+        inst.operands[1],
+        Operand::Ea(EffectiveAddress::Immediate(0xFFFFFF9C))
+    );
 }
 
 #[test]
@@ -104,7 +119,10 @@ fn test_trapcc_word_operand() {
     assert_eq!(inst.size_bytes, 4);
     assert_eq!(inst.cpu_required, CpuVariant::M68020);
     assert_eq!(inst.operands.len(), 1);
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::Immediate(0x1234)));
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::Immediate(0x1234))
+    );
 }
 
 #[test]
@@ -118,7 +136,10 @@ fn test_trapcc_long_operand() {
     assert_eq!(inst.size_bytes, 6);
     assert_eq!(inst.cpu_required, CpuVariant::M68020);
     assert_eq!(inst.operands.len(), 1);
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::Immediate(0x12345678)));
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::Immediate(0x12345678))
+    );
 }
 
 #[test]
@@ -135,8 +156,8 @@ fn test_trapcc_rejected_on_68000() {
 fn test_bra_long() {
     // BRA.L <disp>: 0110_0000_11111111 followed by 32-bit displacement
     let bytes = [
-        0x60, 0xFF,              // BRA.L
-        0x00, 0x01, 0x00, 0x00   // displacement = +65536
+        0x60, 0xFF, // BRA.L
+        0x00, 0x01, 0x00, 0x00, // displacement = +65536
     ];
     let inst = decode_68020(&bytes);
 
@@ -152,8 +173,7 @@ fn test_bra_long() {
 fn test_bsr_long() {
     // BSR.L <disp>: 0110_0001_11111111
     let bytes = [
-        0x61, 0xFF,
-        0xFF, 0xFF, 0xFF, 0xFE   // displacement = -2
+        0x61, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, // displacement = -2
     ];
     let inst = decode_68020(&bytes);
 
@@ -167,8 +187,7 @@ fn test_bsr_long() {
 fn test_bcc_long() {
     // Beq.L <disp>: 0110_0111_11111111
     let bytes = [
-        0x67, 0xFF,
-        0x00, 0x00, 0x10, 0x00   // displacement = +4096
+        0x67, 0xFF, 0x00, 0x00, 0x10, 0x00, // displacement = +4096
     ];
     let inst = decode_68020(&bytes);
 
