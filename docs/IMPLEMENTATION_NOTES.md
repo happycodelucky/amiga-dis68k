@@ -63,9 +63,28 @@ A listing is made in three passes:
 - **A label is defined only where a line starts.** Data is divided at its targets. Code cannot be, so a target inside an instruction prints as `loc_0010+2`, and a symbol there as `name equ loc_0010+2`.
 - **Relocated pointers can lie outside their hunk.** They print relative to its nearest end. A branch outside the hunk prints as a number, because it is probably data.
 
-## Naming exec Calls
+## Finding Code
 
-`ExecBaseTracker` names an A6 call only after a visible `movea.l 4.w,a6`. A relocated operand of 4 does not count, because it is offset 4 of another hunk. The state is dropped at every offset in `HunkLayout::targets`: symbols and everything the program refers to, from any hunk. Targets of computed jumps are not known.
+`trace()` in `analysis/flow.rs` follows the program instead of decoding every word. Anything it does not reach is data.
+
+- **Branches and calls are certain.** Their targets are code. Of two instructions that overlap, the one found first stays.
+- **Pointers are only a hint.** `lea`, `pea`, immediates, symbols and relocated longwords may lead to code or data. `attempt()` accepts a target only if everything reached from it decodes. Zeros, `illegal`, line-A words and text count against it.
+- **Pointers in instructions are tried first**, then symbols, starts of hunks and pointers in data. Last comes whatever follows code that stops, which finds functions that nothing calls.
+- **No instruction starts or ends inside a relocated longword**, unless the longword is one of its operands.
+- **The program starts at the first hunk**, if that is a code hunk. Other hunk types become code only if something jumps there.
+- **Jump tables** hold word offsets from a base (`jmp base(pc,d0.w)` and similar) or `bra` instructions. A table ends at its first target, or where a `cmpi` and `bcc` before the jump limit the index.
+- **Failed attempts have a budget** of 8 instructions per byte, so a crafted file cannot make the search slow.
+
+## Naming Calls and Operands
+
+`find_notes()` in `analysis/values.rs` works out what registers and variables hold, and so which library is in A6.
+
+- **Bases come from** address 4 (ExecBase) and from `OpenLibrary`, `OldOpenLibrary`, `OpenResource` and `OpenDevice` with a known name. A relocated operand of 4 is a variable, not ExecBase.
+- **A value must be the same on every path.** Where paths disagree it is unknown, and the call is not named.
+- **Called functions are summarised** by what they return in each register, in terms of what it held at the call. Unknown code changes D0, D1, A0, A1 and A6. Library functions change only the first four.
+- **Variables are read from the previous round.** A round records everything the program stores, and the next one uses it. Storing zero does not count, because programs clear a base before and after using it. Writes through unknown pointers are ignored.
+- **A4 is assumed to be shared.** If every function whose A4 is known has the same address there, functions reached only through pointers get it too. Many compilers reach variables through A4.
+- **A jump with a changed stack pointer** is treated as unknown code. `exit` in a C program does this.
 
 ## 68k Instruction Decoder
 

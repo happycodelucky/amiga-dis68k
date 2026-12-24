@@ -644,8 +644,8 @@ For disassembly annotation:
 - LVO offsets are always **negative** and multiples of 6 (each jump table entry is 6 bytes: JMP instruction)
 - The tables above follow the vector order in the `.fd` (function definition) files. Private and reserved slots are left out. To add a library, start at its `##bias` and count 6 per entry, **including private entries**; each later `##bias` line confirms the count
 - An earlier version of these tables was wrong from exec -318, dos -168, graphics -198 and intuition -252 onwards, because slots had been skipped
-- Libraries not listed here but commonly encountered: `diskfont.library`, `layers.library`, `mathffp.library`, `commodities.library`, `gadtools.library`, `asl.library`, `iffparse.library`, `utility.library`, `workbench.library`, `icon.library`, `expansion.library`
-- The initial implementation should include exec, dos, intuition, and graphics. Others can be added incrementally.
+- `symbols/amiga.rs` also has gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse, datatypes, keymap, locale, the math libraries, `console.device`, `input.device`, `timer.device` and the CIA resources. They come from the same source and are not repeated here
+- Every library has `Open` (-6), `Close` (-12) and `Expunge` (-18). Devices add `BeginIO` (-30) and `AbortIO` (-36). Resources have none of these
 
 ---
 

@@ -5,92 +5,11 @@ use dis68k::{
 };
 use std::collections::BTreeSet;
 
-const CODE: u32 = 0x3E9;
-const DATA: u32 = 0x3EA;
-const BSS: u32 = 0x3EB;
+mod common;
+use common::{build, code, data, TestHunk, BSS, CODE, DATA};
 
-#[derive(Clone, Default)]
-struct TestHunk<'a> {
-    kind: u32,
-    /// Size in longwords, if it differs from the contents
-    alloc: Option<u32>,
-    bytes: Vec<u8>,
-    /// (target hunk, offset of the longword)
-    relocations: &'a [(u32, u32)],
-    /// The same, for relocations relative to the longword (HUNK_RELRELOC32)
-    pc_relative: &'a [(u32, u32)],
-    /// Names of exactly four letters
-    symbols: &'a [(&'a [u8; 4], u32)],
-}
-
-fn code(words: &[u16]) -> TestHunk<'static> {
-    contents(CODE, words.iter().flat_map(|w| w.to_be_bytes()).collect())
-}
-
-fn data(bytes: &[u8]) -> TestHunk<'static> {
-    contents(DATA, bytes.to_vec())
-}
-
-fn contents(kind: u32, bytes: Vec<u8>) -> TestHunk<'static> {
-    assert_eq!(bytes.len() % 4, 0, "contents must fill whole longwords");
-    TestHunk {
-        kind,
-        bytes,
-        ..Default::default()
-    }
-}
-
-fn build(hunks: &[TestHunk<'_>]) -> Vec<u8> {
-    let count = hunks.len() as u32;
-    let mut out: Vec<u8> = Vec::new();
-    let put = |out: &mut Vec<u8>, longs: &[u32]| {
-        out.extend(longs.iter().flat_map(|long| long.to_be_bytes()));
-    };
-    put(&mut out, &[0x3F3, 0, count, 0, count - 1]);
-    for hunk in hunks {
-        let stored = hunk.bytes.len() as u32 / 4;
-        put(&mut out, &[hunk.alloc.unwrap_or(stored)]);
-    }
-    for hunk in hunks {
-        if hunk.kind == BSS {
-            put(&mut out, &[BSS, hunk.alloc.unwrap()]);
-        } else {
-            put(&mut out, &[hunk.kind, hunk.bytes.len() as u32 / 4]);
-            out.extend(&hunk.bytes);
-        }
-        if !hunk.relocations.is_empty() {
-            put(&mut out, &[0x3EC]);
-            for &(target, offset) in hunk.relocations {
-                put(&mut out, &[1, target, offset]);
-            }
-            put(&mut out, &[0]);
-        }
-        if !hunk.pc_relative.is_empty() {
-            put(&mut out, &[0x3FD]);
-            for &(target, offset) in hunk.pc_relative {
-                out.extend(
-                    [1, target as u16, offset as u16]
-                        .map(u16::to_be_bytes)
-                        .concat(),
-                );
-            }
-            out.extend([0, 0]);
-            out.resize(out.len().next_multiple_of(4), 0);
-        }
-        if !hunk.symbols.is_empty() {
-            put(&mut out, &[0x3F0]);
-            for (name, value) in hunk.symbols {
-                put(&mut out, &[1, u32::from_be_bytes(**name), *value]);
-            }
-            put(&mut out, &[0]);
-        }
-        put(&mut out, &[0x3F2]);
-    }
-    out
-}
-
-/// The contents of a listing, one string per line, without comments, headers
-/// or addresses, and with runs of spaces removed.
+/// The contents of a listing, one string per line, without headers, addresses
+/// or lines that hold only a comment, and with runs of spaces removed.
 fn lines_with(hunks: &[TestHunk<'_>], resolver: Option<&dyn SymbolResolver>) -> Vec<String> {
     let file = parse_hunk_file(&build(hunks)).unwrap();
     let options = ListingOptions {
@@ -163,7 +82,7 @@ fn only_relocated_addresses_get_labels() {
         [
             "jsr loc_1_0004",
             "jsr $00000004",
-            "move.w d0,$00DFF096",
+            "move.w d0,$00DFF096 ; DMACON",
             "movea.l #dat_0002,a0",
             "move.l #dat_0000,bss_0008",
             "nop",
@@ -173,11 +92,9 @@ fn only_relocated_addresses_get_labels() {
             "rts",
             "nop",
             "dat_0000:",
-            "dc.b $01",
-            "dc.b $02",
+            "dc.w $0102",
             "dat_0002:",
-            "dc.b $03",
-            "dc.b $04",
+            "dc.w $0304",
             "ds.b 8",
             "bss_0008:",
             "ds.b 8",
@@ -228,11 +145,9 @@ fn full_format_operands() {
             "loc_0010:",
             "rts",
             "nop",
-            "dc.b $00",
-            "dc.b $00",
+            "dc.w $0000",
             "dat_0002:",
-            "dc.b $00",
-            "dc.b $00",
+            "dc.w $0000",
         ]
     );
 }
@@ -418,16 +333,16 @@ fn targets_inside_a_line_are_relative_to_it() {
 fn addresses_outside_the_hunk() {
     // Relocated pointers past the end and before the start; a branch far away
     let first = TestHunk {
-        relocations: &[(1, 0), (1, 4), (1, 8)],
-        ..code(&[0, 4, 0, 6, 0xFFFF, 0xFFFE, 0x6000, 0x7000])
+        relocations: &[(1, 4), (1, 8), (1, 12)],
+        ..code(&[0x6000, 0x7000, 0, 4, 0, 6, 0xFFFF, 0xFFFE])
     };
     assert_eq!(
         lines(&[first, data(&[0; 4])]),
         [
+            "bra $00007002",
             "dc.l dat_0004",
             "dc.l dat_0004+2",
             "dc.l dat_0000-2",
-            "bra $0000700E",
             "dat_0000:",
             "dc.l $00000000",
             "dat_0004:",
@@ -456,8 +371,7 @@ fn data_is_divided_at_labels() {
             "dc.b \"first,\"",
             "dat_0006:",
             "dc.b \"second\",0,0",
-            "dc.b $AA",
-            "dc.b $BB",
+            "dc.w $AABB",
             "dc.l dat_0006",
             "dc.l $01020304",
             "ds.b 4",
@@ -484,7 +398,7 @@ fn a_pointer_ends_a_string() {
 fn caller_can_name_locations() {
     struct Names;
     impl SymbolResolver for Names {
-        fn resolve_lvo(&self, _offset: i16) -> Option<String> {
+        fn resolve_lvo(&self, _library: &str, _offset: i16) -> Option<String> {
             None
         }
 

@@ -1,0 +1,418 @@
+//! What a listing works out about a program: which bytes are code, where jumps
+//! through tables go, and what calls and operands mean.
+
+use dis68k::{generate_listing, parse_hunk_file, CpuVariant, ListingOptions, LvoResolver};
+
+mod common;
+use common::{build, code, data, TestHunk, BSS};
+
+fn listing(hunks: &[TestHunk<'_>], show_columns: bool) -> Vec<String> {
+    let file = parse_hunk_file(&build(hunks)).unwrap();
+    assert!(file.warnings.is_empty(), "{:?}", file.warnings);
+    let options = ListingOptions {
+        show_hex: show_columns,
+        show_addresses: show_columns,
+        show_line_numbers: false,
+        cpu: CpuVariant::M68020,
+        ..Default::default()
+    };
+    generate_listing(&file, &options, Some(&LvoResolver))
+        .into_iter()
+        .map(|line| line.text)
+        .collect()
+}
+
+/// The lines of a listing without headers and labels, and with runs of spaces
+/// removed.
+fn lines(hunks: &[TestHunk<'_>]) -> Vec<String> {
+    listing(hunks, false)
+        .iter()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty() && !line.starts_with(';') && !line.ends_with(':'))
+        .collect()
+}
+
+/// The comments beside instructions.
+fn comments(hunks: &[TestHunk<'_>]) -> Vec<String> {
+    lines(hunks)
+        .iter()
+        .filter_map(|line| Some(line.split_once(" ; ")?.1.to_string()))
+        .collect()
+}
+
+fn text(string: &str) -> Vec<u16> {
+    assert_eq!(string.len() % 2, 0);
+    let bytes = string.as_bytes().chunks(2);
+    bytes
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .collect()
+}
+
+#[test]
+fn text_and_padding_are_not_code() {
+    let mut words = vec![
+        0x41FA, 0x0008, // 00 lea text(pc),a0
+        0x4E75, //         04 rts
+        0x7001, 0x4E75, // 06 a function that nothing calls
+    ];
+    words.extend(text("Hello\n\x1B[1m\0\0"));
+    words.extend([0; 10]);
+    words.push(0x4E71); // fills the last longword
+    assert_eq!(
+        lines(&[code(&words)]),
+        [
+            "lea.l (loc_000A,pc),a0",
+            "rts",
+            "moveq #1,d0",
+            "rts",
+            "dc.b \"Hello\",10,$1B,\"[1m\",0,0",
+            "dcb.b 20,$00",
+            "dc.w $4E71",
+        ]
+    );
+}
+
+#[test]
+fn pointers_lead_to_code_only_if_it_decodes() {
+    let first = TestHunk {
+        relocations: &[(1, 2), (1, 8)],
+        ..code(&[
+            0x2F3C, 0, 0, // move.l #good,-(sp)
+            0x2F3C, 0, 4, // move.l #bad,-(sp)
+            0x4E75, 0x4E71,
+        ])
+    };
+    // bad: moveq #0,d0, then a word that is not an instruction
+    let second = code(&[0x7001, 0x4E75, 0x7000, 0xFFFF]);
+    let lines = lines(&[first, second]);
+    assert_eq!(lines[4..], ["moveq #1,d0", "rts", "dc.l $7000FFFF"]);
+}
+
+#[test]
+fn code_cannot_start_inside_a_pointer() {
+    let words = [
+        0x6004, // 00 bra.s 06
+        0x4E71, // 02
+        0x0000, 0x4E71, // 04 a pointer
+        0x4E75, 0x4E71, // 08
+    ];
+    let hunk = TestHunk {
+        relocations: &[(1, 4)],
+        ..code(&words)
+    };
+    assert_eq!(
+        lines(&[hunk, data(&[0; 4])])[..3],
+        ["bra loc_0004+2", "dc.w $4E71", "dc.l dat_0004+20077"]
+    );
+}
+
+/// Where the entries of a jump table go, with a target at each `moveq`.
+fn jump_table(setup: &[u16], base: usize) -> Vec<String> {
+    let table = setup.len() * 2;
+    let mut words = setup.to_vec();
+    let target = |n: usize| (table + 6 + 4 * n - base) as u16;
+    words.extend([target(0), target(2), target(1)]);
+    words.extend([0x7000, 0x4E75, 0x7001, 0x4E75, 0x7002, 0x4E75]);
+    words.resize(words.len().next_multiple_of(2), 0x4E71);
+    let lines = lines(&[code(&words)]);
+    for number in 0..3 {
+        let target = format!("moveq #{number},d0");
+        assert!(lines.contains(&target), "{target} in {lines:#?}");
+    }
+    let entries = lines.into_iter().filter(|line| line.starts_with("dc.w"));
+    entries.collect()
+}
+
+#[test]
+fn jump_tables() {
+    let pc_relative = [
+        0xD040, //         00 add.w  d0,d0
+        0x303B, 0x0006, // 02 move.w table(pc,d0.w),d0
+        0x4EFB, 0x0002, // 06 jmp    table(pc,d0.w)
+    ];
+    assert_eq!(
+        jump_table(&pc_relative, 10),
+        [
+            "dc.w loc_0010-loc_000A",
+            "dc.w loc_0018-loc_000A",
+            "dc.w loc_0014-loc_000A"
+        ]
+    );
+    let loaded = [
+        0x41FA, 0x000A, // 00 lea    table(pc),a0
+        0x3030, 0x0000, // 04 move.w (a0,d0.w),d0
+        0x4EF0, 0x0000, // 08 jmp    (a0,d0.w)
+    ];
+    assert_eq!(jump_table(&loaded, 12).len(), 3);
+    let added = [
+        0x41FA, 0x0008, // 00 lea    table(pc),a0
+        0xD0F0, 0x0000, // 04 adda.w (a0,d0.w),a0
+        0x4ED0, //         08 jmp    (a0)
+    ];
+    assert_eq!(jump_table(&added, 10).len(), 3);
+}
+
+#[test]
+fn checked_index_limits_a_jump_table() {
+    // The words after the two entries would be valid offsets too
+    let words = [
+        0x0C40, 0x0002, // 00 cmpi.w #2,d0
+        0x640E, //         04 bcc.s  $14
+        0xD040, //         06 add.w  d0,d0
+        0x303B, 0x0006, // 08 move.w table(pc,d0.w),d0
+        0x4EFB, 0x0002, // 0C jmp    table(pc,d0.w)
+        0x0008, 0x0006, // 10 table
+        0x4E75, //         14
+        0x0004, //         16
+        0x4E75, 0x4E71, // 18
+    ];
+    let lines = lines(&[code(&words)]);
+    let count = lines.iter().filter(|line| line.starts_with("dc.w loc"));
+    assert_eq!(count.count(), 2, "{lines:#?}");
+}
+
+#[test]
+fn table_of_branches() {
+    let words = [
+        0x4EFB, 0x0002, // 00 jmp 4(pc,d0.w)
+        0x6006, //         04 bra.s $0C
+        0x6006, //         06 bra.s $0E
+        0x6006, //         08 bra.s $10
+        0xFFFF, //         0A
+        0x4E75, 0x4E75, // 0C
+        0x4E75, 0x4E71, // 10
+    ];
+    assert_eq!(
+        lines(&[code(&words)]),
+        [
+            "jmp (loc_0004,pc,d0.w)",
+            "bra loc_000C",
+            "bra loc_000E",
+            "bra loc_0010",
+            "dc.w $FFFF",
+            "rts",
+            "rts",
+            "rts",
+            "nop",
+        ]
+    );
+}
+
+/// Open a library by the name in hunk 1, then run `rest`.
+fn with_library(name: &str, rest: &[u16], relocations: &[(u32, u32)]) -> Vec<String> {
+    let mut words = vec![
+        0x2C78, 0x0004, //         00 movea.l 4.w,a6
+        0x43F9, 0x0000, 0x0000, // 04 lea     name,a1
+        0x7000, //                 0A moveq   #0,d0
+        0x4EAE, 0xFDD8, //         0C jsr     OpenLibrary(a6)
+    ];
+    words.extend(rest); //         10
+    words.resize(words.len().next_multiple_of(2), 0x4E71);
+    let mut name = name.as_bytes().to_vec();
+    name.resize((name.len() + 1).next_multiple_of(4), 0);
+    let mut sites = vec![(1, 6)];
+    sites.extend(relocations);
+    let first = TestHunk {
+        relocations: &sites,
+        ..code(&words)
+    };
+    let variables = TestHunk {
+        kind: BSS,
+        alloc: Some(4),
+        ..Default::default()
+    };
+    let mut comments = comments(&[first, data(&name), variables]);
+    assert_eq!(comments.remove(0), "_LVOOpenLibrary");
+    comments
+}
+
+#[test]
+fn library_opened_by_name() {
+    let call = [0x2C40, 0x4EAE, 0xFFE2, 0x4E75]; // movea.l d0,a6; jsr -30(a6)
+    assert_eq!(with_library("dos.library", &call, &[]), ["_LVOOpen"]);
+    assert_eq!(
+        with_library("gadtools.library", &call, &[]),
+        ["_LVOCreateGadgetA"]
+    );
+    assert!(with_library("mystery.library", &call, &[]).is_empty());
+}
+
+#[test]
+fn library_base_kept_in_a_variable() {
+    // Another function reads the variable
+    let absolute = [
+        0x23C0, 0, 0,      //      10 move.l  d0,variable
+        0x6102, //            16 bsr.s   $1A
+        0x4E75, //            18 rts
+        0x2C79, 0, 0, //      1A movea.l variable,a6
+        0x4EEE, 0xFFC4, //    20 jmp     -60(a6)
+    ];
+    let sites = [(2, 0x12), (2, 0x1C)];
+    let named = with_library("dos.library", &absolute, &sites);
+    assert_eq!(named, ["_LVOOutput"]);
+
+    // The same through A4, and across a call that changes other registers
+    let through_a4 = [
+        0x49F9, 0, 0, //      10 lea     variables,a4
+        0x2940, 0x0008, //    16 move.l  d0,8(a4)
+        0x6102, //            1A bsr.s   $1E
+        0x4E75, //            1C rts
+        0x48E7, 0x0002, //    1E movem.l a6,-(sp)
+        0x2C6C, 0x0008, //    22 movea.l 8(a4),a6
+        0x6108, //            26 bsr.s   $30
+        0x4EAE, 0xFFC4, //    28 jsr     -60(a6)
+        0x2C5F, //            2C movea.l (sp)+,a6
+        0x4E75, //            2E rts
+        0x7205, 0x4E75, //    30 moveq   #5,d1; rts
+    ];
+    let named = with_library("dos.library", &through_a4, &[(2, 0x12)]);
+    assert_eq!(named, ["_LVOOutput"]);
+}
+
+#[test]
+fn library_that_is_not_certain() {
+    // One path leaves ExecBase in A6, the other dos.library
+    let either = [
+        0x4A81, //         10 tst.l   d1
+        0x6702, //         12 beq.s   $16
+        0x2C40, //         14 movea.l d0,a6
+        0x4EAE, 0xFFC4, // 16 jsr     -60(a6)
+        0x4E75,
+    ];
+    assert!(with_library("dos.library", &either, &[]).is_empty());
+
+    // The function that is called changes A6
+    let changed = [
+        0x2C40, //         10 movea.l d0,a6
+        0x6106, //         12 bsr.s   $1A
+        0x4EAE, 0xFFC4, // 14 jsr     -60(a6)
+        0x4E75, //         18 rts
+        0x2C41, 0x4E75, // 1A movea.l d1,a6; rts
+    ];
+    assert!(with_library("dos.library", &changed, &[]).is_empty());
+}
+
+#[test]
+fn device_opened_by_name() {
+    let words = [
+        0x2C78, 0x0004, //         00 movea.l 4.w,a6
+        0x41F9, 0x0000, 0x0000, // 04 lea     name,a0
+        0x43F9, 0x0000, 0x0000, // 0A lea     request,a1
+        0x4EAE, 0xFE44, //         10 jsr     OpenDevice(a6)
+        0x2C79, 0x0000, 0x0014, // 14 movea.l request+20,a6
+        0x4EAE, 0xFFC4, //         1A jsr     -60(a6)
+        0x4E75,
+    ];
+    let first = TestHunk {
+        relocations: &[(1, 6), (2, 0xC), (2, 0x16)],
+        ..code(&words)
+    };
+    let request = TestHunk {
+        kind: BSS,
+        alloc: Some(10),
+        ..Default::default()
+    };
+    assert_eq!(
+        comments(&[first, data(b"timer.device\0\0\0\0"), request]),
+        ["_LVOOpenDevice", "_LVOReadEClock"]
+    );
+}
+
+#[test]
+fn hardware_and_structures() {
+    let words = [
+        0x33FC, 0x7FFF, 0x00DF, 0xF09A, // move.w #$7FFF,$DFF09A
+        0x4BF9, 0x00DF, 0xF000, //         lea    $DFF000,a5
+        0x3B7C, 0x0020, 0x0096, //         move.w #$20,$96(a5)
+        0x0839, 0x0006, 0x00BF, 0xE001, // btst   #6,$BFE001
+        0x2C78, 0x0004, //                 movea.l 4.w,a6
+        0x206E, 0x0114, //                 movea.l 276(a6),a0
+        0x4E75, 0x4E71,
+    ];
+    assert_eq!(
+        comments(&[code(&words)]),
+        ["INTENA", "custom chips", "DMACON", "CIAAPRA", "ThisTask"]
+    );
+}
+
+#[test]
+fn functions_list_their_callers() {
+    let first = TestHunk {
+        relocations: &[(1, 4), (1, 10)],
+        ..code(&[
+            0x6110, //       00 bsr.s $12
+            0x4EB9, 0, 0, // 02 jsr   other
+            0x4879, 0, 0,      // 08 pea   other
+            0x6102, //       0E bsr.s $12
+            0x4E75, //       10 rts
+            0x4E75, //       12 rts
+        ])
+    };
+    let listing = listing(&[first, code(&[0x4E75, 0x4E71])], false);
+    let headers: Vec<_> = listing
+        .iter()
+        .filter(|line| line.starts_with("; Program") || line.starts_with("; Function"))
+        .collect();
+    assert_eq!(
+        headers,
+        [
+            "; Program entry",
+            "; Function, called from 00000000, 0000000E",
+            "; Function, address taken, called from hunk 0 00000002",
+        ]
+    );
+}
+
+#[test]
+fn every_byte_is_listed_once_in_random_programs() {
+    // xorshift, so that failures can be repeated
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = |limit: u32| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 32) as u32 % limit
+    };
+    const OPCODES: [u16; 24] = [
+        0x4E71, 0x4E75, 0x6100, 0x6700, 0x6000, 0x4EBA, 0x4EFB, 0x303B, 0x41FA, 0x43FA, 0x2C78,
+        0x4EAE, 0x4E55, 0x4E5D, 0x48E7, 0x4CDF, 0x2F0E, 0x2C5F, 0x4EB9, 0x2C6C, 0x0C40, 0x6200,
+        0xD0FB, 0x4ED0,
+    ];
+    const SIZE: u32 = 192;
+    for _ in 0..3000 {
+        let words: Vec<u16> = (0..SIZE / 2)
+            .map(|_| match random(3) {
+                0 => random(SIZE / 2) as u16 * 2,
+                1 => [4, 2, 6, 0xFDD8, 0xFFE2, 0xFFF0][random(6) as usize],
+                _ => OPCODES[random(OPCODES.len() as u32) as usize],
+            })
+            .collect();
+        let sites: Vec<_> = (0..random(6))
+            .map(|_| (random(2), random(SIZE / 2 - 2) * 2))
+            .collect();
+        let first = TestHunk {
+            relocations: &sites,
+            ..code(&words)
+        };
+        let listing = listing(&[first, code(&words)], true);
+        for hunk in listing.split(|line| line.contains("SECTION")).skip(1) {
+            let rows: Vec<(u32, &str)> = hunk
+                .iter()
+                .filter_map(|line| {
+                    Some((u32::from_str_radix(line.get(..8)?, 16).ok()?, &line[10..]))
+                })
+                .collect();
+            let ends = rows.iter().skip(1).map(|row| row.0).chain([SIZE]);
+            for (&(start, line), end) in rows.iter().zip(ends) {
+                let hex = line.split(' ').next().unwrap();
+                assert!(start < end, "{hunk:#?}");
+                // Text and fills are printed without their hex
+                assert!(
+                    hex.is_empty() || hex.len() as u32 == 2 * (end - start),
+                    "{start:08X} {line} ends before {end:08X} in {hunk:#?}"
+                );
+            }
+            assert_eq!(rows[0].0, 0);
+        }
+    }
+}

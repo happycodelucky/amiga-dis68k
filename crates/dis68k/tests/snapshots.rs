@@ -114,7 +114,7 @@ fn listing(file: &[u8], symbols: bool) -> String {
         symbols,
         ..Default::default()
     };
-    let exec = LvoResolver::new("exec");
+    let exec = LvoResolver;
     let resolver = symbols.then_some(&exec as &dyn SymbolResolver);
     generate_listing(&hunk_file, &options, resolver)
         .iter()
@@ -157,6 +157,6 @@ fn odd_string_padding() {
             .filter_map(|line| Some(line.split_once("dc.")?.1.replace(' ', "")))
             .collect::<Vec<_>>()
     };
-    assert_eq!(data_lines(0), ["b\"abcd\",0,0", "b$01", "b$02"]);
-    assert_eq!(data_lines(9), ["b\"abcd\",0", "b$09", "b$01", "b$02"]);
+    assert_eq!(data_lines(0), ["b\"abcd\",0,0", "w$0102"]);
+    assert_eq!(data_lines(9), ["b\"abcd\",0", "b$09", "w$0102"]);
 }

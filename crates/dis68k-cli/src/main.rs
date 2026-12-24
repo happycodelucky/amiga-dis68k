@@ -88,17 +88,13 @@ fn main() {
         symbols: !cli.no_symbols,
     };
 
-    // Only exec.library calls are named, and only where A6 is known to hold
-    // ExecBase. Other libraries need base tracking (T4.3 in docs/TASKS.md).
-    let resolver: Option<Box<dyn dis68k::SymbolResolver>> = if !cli.no_symbols {
-        let mut composite = dis68k::CompositeResolver::new();
-        composite.add(Box::new(dis68k::LvoResolver::new("exec")));
-        Some(Box::new(composite))
-    } else {
+    let resolver: Option<&dyn dis68k::SymbolResolver> = if cli.no_symbols {
         None
+    } else {
+        Some(&dis68k::LvoResolver)
     };
 
-    let listing = dis68k::generate_listing(&hunk_file, &options, resolver.as_deref());
+    let listing = dis68k::generate_listing(&hunk_file, &options, resolver);
 
     // Write output
     let output_text: String = listing.iter().map(|l| format!("{}\n", l.text)).collect();

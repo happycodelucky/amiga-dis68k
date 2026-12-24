@@ -1,4 +1,4 @@
-//! Which A6 calls a listing names as exec.library functions.
+//! Which library calls a listing names.
 
 use dis68k::{generate_listing, parse_hunk_file, CpuVariant, ListingOptions, LvoResolver};
 
@@ -40,7 +40,7 @@ fn named_calls(cpu: CpuVariant, hunks: &[(u32, Vec<u32>, &[u32])]) -> usize {
         cpu,
         ..Default::default()
     };
-    generate_listing(&file, &options, Some(&LvoResolver::new("exec")))
+    generate_listing(&file, &options, Some(&LvoResolver))
         .iter()
         .filter(|line| line.text.contains("_LVO"))
         .count()
@@ -68,7 +68,7 @@ fn relocated_offset_4_is_a_variable() {
 fn shared_routine(rest: &[u16]) -> Vec<u32> {
     let mut words = vec![
         0x2C78, 0x0004, // 00        movea.l 4.w,a6
-        0x4E71, //         04        nop
+        0x6706, //         04        beq.s   $0C
         0x4EAE, 0xFFE2, // 06 sub:   jsr     -30(a6)
         0x4E75, //         0A        rts
     ];
@@ -101,7 +101,7 @@ fn routine_entered_from_elsewhere_is_not_named() {
 
 #[test]
 fn routine_with_a_relocated_pointer_is_not_named() {
-    let routine = || shared_routine(&[]);
+    let routine = || shared_routine(&[0x2C40, 0x4E75]);
     // A pointer to 06 in a data hunk, then a call from another code hunk
     let pointer = (DATA, vec![0, 6], &[1, 0, 4][..]);
     let call = (CODE, code(&[0x4EB9, 0, 6, 0x4E75]), &[1, 0, 2][..]);

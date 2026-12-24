@@ -7,31 +7,32 @@
     7  ;   $00000000  _main
     8  ;   $00000024  _exit
     9  
-   10  _main:
-   11  00000000  2C780004              movea.l  ($0004).w,a6
-   12  00000004  43F900000000          lea.l    dat_0000,a1
-   13  0000000A  4EAEFE68              jsr      (-408,a6)  ; _LVOOldOpenLibrary
-   14  0000000E  23C000000000          move.l   d0,bss_0000
-   15  00000014  6700000E              beq      _exit
-   16  00000018  2C40                  movea.l  d0,a6
-   17  0000001A  4EAEFFC4              jsr      (-60,a6)
-   18  loc_001E:
-   19  0000001E  51C8FFFE              dbf      d0,loc_001E
-   20  00000022  7000                  moveq    #0,d0
-   21  _exit:
-   22  00000024  4E75                  rts     
-   23  00000026  4E71                  nop     
-   24  
-   25  ; ──── SECTION hunk_1, DATA (hunk 1, 32 bytes, mem=CHIP) ────
-   26  
-   27  dat_0000:
-   28  00000000                        dc.b     "dos.library",0
-   29  0000000C  01800FFF              dc.l     $01800FFF
-   30  00000010                        dc.b     "topaz.font",0
-   31  0000001B  08                    dc.b     $08
-   32  0000001C  00000000              dc.l     _main
-   33  
-   34  ; ──── SECTION hunk_2, BSS (hunk 2, 16 bytes, mem=ANY) ────
-   35  
-   36  bss_0000:
-   37  00000000                        ds.b     16
+   10  ; Program entry, address taken
+   11  _main:
+   12  00000000  2C780004              movea.l  ($0004).w,a6
+   13  00000004  43F900000000          lea.l    dat_0000,a1
+   14  0000000A  4EAEFE68              jsr      (-408,a6)  ; _LVOOldOpenLibrary
+   15  0000000E  23C000000000          move.l   d0,bss_0000
+   16  00000014  6700000E              beq      _exit
+   17  00000018  2C40                  movea.l  d0,a6
+   18  0000001A  4EAEFFC4              jsr      (-60,a6)  ; _LVOOutput
+   19  loc_001E:
+   20  0000001E  51C8FFFE              dbf      d0,loc_001E
+   21  00000022  7000                  moveq    #0,d0
+   22  _exit:
+   23  00000024  4E75                  rts     
+   24  00000026  4E71                  nop     
+   25  
+   26  ; ──── SECTION hunk_1, DATA (hunk 1, 32 bytes, mem=CHIP) ────
+   27  
+   28  dat_0000:
+   29  00000000                        dc.b     "dos.library",0
+   30  0000000C  01800FFF              dc.l     $01800FFF
+   31  00000010                        dc.b     "topaz.font",0
+   32  0000001B  08                    dc.b     $08
+   33  0000001C  00000000              dc.l     _main
+   34  
+   35  ; ──── SECTION hunk_2, BSS (hunk 2, 16 bytes, mem=ANY) ────
+   36  
+   37  bss_0000:
+   38  00000000                        ds.b     16

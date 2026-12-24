@@ -2,8 +2,7 @@
 //!
 //! Each Amiga library is accessed through a base pointer with negative
 //! offsets. These tables map the well-known offsets to human-readable
-//! function names for the four core libraries: exec, dos, intuition,
-//! and graphics.
+//! function names.
 
 /// A single library vector offset entry.
 #[derive(Debug, Clone, Copy)]
@@ -23,2346 +22,1106 @@ pub struct Library {
 // follow the vector order of the `.fd` files; see the notes in
 // docs/research/amiga-system-symbols.md before editing them.
 
+const fn entry(offset: i16, name: &'static str) -> LvoEntry {
+    LvoEntry { offset, name }
+}
+
+const fn library(name: &'static str, entries: &'static [LvoEntry]) -> Library {
+    Library { name, entries }
+}
+
 static EXEC_ENTRIES: &[LvoEntry] = &[
-    LvoEntry {
-        offset: -828,
-        name: "_LVONewMinList",
-    },
-    LvoEntry {
-        offset: -810,
-        name: "_LVOTaggedOpenLibrary",
-    },
-    LvoEntry {
-        offset: -786,
-        name: "_LVOObtainQuickVector",
-    },
-    LvoEntry {
-        offset: -780,
-        name: "_LVORemMemHandler",
-    },
-    LvoEntry {
-        offset: -774,
-        name: "_LVOAddMemHandler",
-    },
-    LvoEntry {
-        offset: -768,
-        name: "_LVOCachePostDMA",
-    },
-    LvoEntry {
-        offset: -762,
-        name: "_LVOCachePreDMA",
-    },
-    LvoEntry {
-        offset: -756,
-        name: "_LVOChildWait",
-    },
-    LvoEntry {
-        offset: -750,
-        name: "_LVOChildStatus",
-    },
-    LvoEntry {
-        offset: -744,
-        name: "_LVOChildOrphan",
-    },
-    LvoEntry {
-        offset: -738,
-        name: "_LVOChildFree",
-    },
-    LvoEntry {
-        offset: -732,
-        name: "_LVOStackSwap",
-    },
-    LvoEntry {
-        offset: -726,
-        name: "_LVOColdReboot",
-    },
-    LvoEntry {
-        offset: -720,
-        name: "_LVOAttemptSemaphoreShared",
-    },
-    LvoEntry {
-        offset: -714,
-        name: "_LVOFreePooled",
-    },
-    LvoEntry {
-        offset: -708,
-        name: "_LVOAllocPooled",
-    },
-    LvoEntry {
-        offset: -702,
-        name: "_LVODeletePool",
-    },
-    LvoEntry {
-        offset: -696,
-        name: "_LVOCreatePool",
-    },
-    LvoEntry {
-        offset: -690,
-        name: "_LVOFreeVec",
-    },
-    LvoEntry {
-        offset: -684,
-        name: "_LVOAllocVec",
-    },
-    LvoEntry {
-        offset: -678,
-        name: "_LVOObtainSemaphoreShared",
-    },
-    LvoEntry {
-        offset: -672,
-        name: "_LVODeleteMsgPort",
-    },
-    LvoEntry {
-        offset: -666,
-        name: "_LVOCreateMsgPort",
-    },
-    LvoEntry {
-        offset: -660,
-        name: "_LVODeleteIORequest",
-    },
-    LvoEntry {
-        offset: -654,
-        name: "_LVOCreateIORequest",
-    },
-    LvoEntry {
-        offset: -648,
-        name: "_LVOCacheControl",
-    },
-    LvoEntry {
-        offset: -642,
-        name: "_LVOCacheClearE",
-    },
-    LvoEntry {
-        offset: -636,
-        name: "_LVOCacheClearU",
-    },
-    LvoEntry {
-        offset: -630,
-        name: "_LVOCopyMemQuick",
-    },
-    LvoEntry {
-        offset: -624,
-        name: "_LVOCopyMem",
-    },
-    LvoEntry {
-        offset: -618,
-        name: "_LVOAddMemList",
-    },
-    LvoEntry {
-        offset: -612,
-        name: "_LVOSumKickData",
-    },
-    LvoEntry {
-        offset: -606,
-        name: "_LVORemSemaphore",
-    },
-    LvoEntry {
-        offset: -600,
-        name: "_LVOAddSemaphore",
-    },
-    LvoEntry {
-        offset: -594,
-        name: "_LVOFindSemaphore",
-    },
-    LvoEntry {
-        offset: -588,
-        name: "_LVOReleaseSemaphoreList",
-    },
-    LvoEntry {
-        offset: -582,
-        name: "_LVOObtainSemaphoreList",
-    },
-    LvoEntry {
-        offset: -576,
-        name: "_LVOAttemptSemaphore",
-    },
-    LvoEntry {
-        offset: -570,
-        name: "_LVOReleaseSemaphore",
-    },
-    LvoEntry {
-        offset: -564,
-        name: "_LVOObtainSemaphore",
-    },
-    LvoEntry {
-        offset: -558,
-        name: "_LVOInitSemaphore",
-    },
-    LvoEntry {
-        offset: -552,
-        name: "_LVOOpenLibrary",
-    },
-    LvoEntry {
-        offset: -546,
-        name: "_LVOVacate",
-    },
-    LvoEntry {
-        offset: -540,
-        name: "_LVOProcure",
-    },
-    LvoEntry {
-        offset: -534,
-        name: "_LVOTypeOfMem",
-    },
-    LvoEntry {
-        offset: -528,
-        name: "_LVOGetCC",
-    },
-    LvoEntry {
-        offset: -522,
-        name: "_LVORawDoFmt",
-    },
-    LvoEntry {
-        offset: -516,
-        name: "_LVORawPutChar",
-    },
-    LvoEntry {
-        offset: -510,
-        name: "_LVORawMayGetChar",
-    },
-    LvoEntry {
-        offset: -498,
-        name: "_LVOOpenResource",
-    },
-    LvoEntry {
-        offset: -492,
-        name: "_LVORemResource",
-    },
-    LvoEntry {
-        offset: -486,
-        name: "_LVOAddResource",
-    },
-    LvoEntry {
-        offset: -480,
-        name: "_LVOAbortIO",
-    },
-    LvoEntry {
-        offset: -474,
-        name: "_LVOWaitIO",
-    },
-    LvoEntry {
-        offset: -468,
-        name: "_LVOCheckIO",
-    },
-    LvoEntry {
-        offset: -462,
-        name: "_LVOSendIO",
-    },
-    LvoEntry {
-        offset: -456,
-        name: "_LVODoIO",
-    },
-    LvoEntry {
-        offset: -450,
-        name: "_LVOCloseDevice",
-    },
-    LvoEntry {
-        offset: -444,
-        name: "_LVOOpenDevice",
-    },
-    LvoEntry {
-        offset: -438,
-        name: "_LVORemDevice",
-    },
-    LvoEntry {
-        offset: -432,
-        name: "_LVOAddDevice",
-    },
-    LvoEntry {
-        offset: -426,
-        name: "_LVOSumLibrary",
-    },
-    LvoEntry {
-        offset: -420,
-        name: "_LVOSetFunction",
-    },
-    LvoEntry {
-        offset: -414,
-        name: "_LVOCloseLibrary",
-    },
-    LvoEntry {
-        offset: -408,
-        name: "_LVOOldOpenLibrary",
-    },
-    LvoEntry {
-        offset: -402,
-        name: "_LVORemLibrary",
-    },
-    LvoEntry {
-        offset: -396,
-        name: "_LVOAddLibrary",
-    },
-    LvoEntry {
-        offset: -390,
-        name: "_LVOFindPort",
-    },
-    LvoEntry {
-        offset: -384,
-        name: "_LVOWaitPort",
-    },
-    LvoEntry {
-        offset: -378,
-        name: "_LVOReplyMsg",
-    },
-    LvoEntry {
-        offset: -372,
-        name: "_LVOGetMsg",
-    },
-    LvoEntry {
-        offset: -366,
-        name: "_LVOPutMsg",
-    },
-    LvoEntry {
-        offset: -360,
-        name: "_LVORemPort",
-    },
-    LvoEntry {
-        offset: -354,
-        name: "_LVOAddPort",
-    },
-    LvoEntry {
-        offset: -348,
-        name: "_LVOFreeTrap",
-    },
-    LvoEntry {
-        offset: -342,
-        name: "_LVOAllocTrap",
-    },
-    LvoEntry {
-        offset: -336,
-        name: "_LVOFreeSignal",
-    },
-    LvoEntry {
-        offset: -330,
-        name: "_LVOAllocSignal",
-    },
-    LvoEntry {
-        offset: -324,
-        name: "_LVOSignal",
-    },
-    LvoEntry {
-        offset: -318,
-        name: "_LVOWait",
-    },
-    LvoEntry {
-        offset: -312,
-        name: "_LVOSetExcept",
-    },
-    LvoEntry {
-        offset: -306,
-        name: "_LVOSetSignal",
-    },
-    LvoEntry {
-        offset: -300,
-        name: "_LVOSetTaskPri",
-    },
-    LvoEntry {
-        offset: -294,
-        name: "_LVOFindTask",
-    },
-    LvoEntry {
-        offset: -288,
-        name: "_LVORemTask",
-    },
-    LvoEntry {
-        offset: -282,
-        name: "_LVOAddTask",
-    },
-    LvoEntry {
-        offset: -276,
-        name: "_LVOFindName",
-    },
-    LvoEntry {
-        offset: -270,
-        name: "_LVOEnqueue",
-    },
-    LvoEntry {
-        offset: -264,
-        name: "_LVORemTail",
-    },
-    LvoEntry {
-        offset: -258,
-        name: "_LVORemHead",
-    },
-    LvoEntry {
-        offset: -252,
-        name: "_LVORemove",
-    },
-    LvoEntry {
-        offset: -246,
-        name: "_LVOAddTail",
-    },
-    LvoEntry {
-        offset: -240,
-        name: "_LVOAddHead",
-    },
-    LvoEntry {
-        offset: -234,
-        name: "_LVOInsert",
-    },
-    LvoEntry {
-        offset: -228,
-        name: "_LVOFreeEntry",
-    },
-    LvoEntry {
-        offset: -222,
-        name: "_LVOAllocEntry",
-    },
-    LvoEntry {
-        offset: -216,
-        name: "_LVOAvailMem",
-    },
-    LvoEntry {
-        offset: -210,
-        name: "_LVOFreeMem",
-    },
-    LvoEntry {
-        offset: -204,
-        name: "_LVOAllocAbs",
-    },
-    LvoEntry {
-        offset: -198,
-        name: "_LVOAllocMem",
-    },
-    LvoEntry {
-        offset: -192,
-        name: "_LVODeallocate",
-    },
-    LvoEntry {
-        offset: -186,
-        name: "_LVOAllocate",
-    },
-    LvoEntry {
-        offset: -180,
-        name: "_LVOCause",
-    },
-    LvoEntry {
-        offset: -174,
-        name: "_LVORemIntServer",
-    },
-    LvoEntry {
-        offset: -168,
-        name: "_LVOAddIntServer",
-    },
-    LvoEntry {
-        offset: -162,
-        name: "_LVOSetIntVector",
-    },
-    LvoEntry {
-        offset: -156,
-        name: "_LVOUserState",
-    },
-    LvoEntry {
-        offset: -150,
-        name: "_LVOSuperState",
-    },
-    LvoEntry {
-        offset: -144,
-        name: "_LVOSetSR",
-    },
-    LvoEntry {
-        offset: -138,
-        name: "_LVOPermit",
-    },
-    LvoEntry {
-        offset: -132,
-        name: "_LVOForbid",
-    },
-    LvoEntry {
-        offset: -126,
-        name: "_LVOEnable",
-    },
-    LvoEntry {
-        offset: -120,
-        name: "_LVODisable",
-    },
-    LvoEntry {
-        offset: -114,
-        name: "_LVODebug",
-    },
-    LvoEntry {
-        offset: -108,
-        name: "_LVOAlert",
-    },
-    LvoEntry {
-        offset: -102,
-        name: "_LVOInitResident",
-    },
-    LvoEntry {
-        offset: -96,
-        name: "_LVOFindResident",
-    },
-    LvoEntry {
-        offset: -90,
-        name: "_LVOMakeFunctions",
-    },
-    LvoEntry {
-        offset: -84,
-        name: "_LVOMakeLibrary",
-    },
-    LvoEntry {
-        offset: -78,
-        name: "_LVOInitStruct",
-    },
-    LvoEntry {
-        offset: -72,
-        name: "_LVOInitCode",
-    },
-    LvoEntry {
-        offset: -66,
-        name: "_LVOException",
-    },
-    LvoEntry {
-        offset: -60,
-        name: "_LVODispatch",
-    },
-    LvoEntry {
-        offset: -54,
-        name: "_LVOSwitch",
-    },
-    LvoEntry {
-        offset: -48,
-        name: "_LVOReschedule",
-    },
-    LvoEntry {
-        offset: -42,
-        name: "_LVOSchedule",
-    },
-    LvoEntry {
-        offset: -36,
-        name: "_LVOExitIntr",
-    },
-    LvoEntry {
-        offset: -30,
-        name: "_LVOSupervisor",
-    },
+    entry(-828, "_LVONewMinList"),
+    entry(-810, "_LVOTaggedOpenLibrary"),
+    entry(-786, "_LVOObtainQuickVector"),
+    entry(-780, "_LVORemMemHandler"),
+    entry(-774, "_LVOAddMemHandler"),
+    entry(-768, "_LVOCachePostDMA"),
+    entry(-762, "_LVOCachePreDMA"),
+    entry(-756, "_LVOChildWait"),
+    entry(-750, "_LVOChildStatus"),
+    entry(-744, "_LVOChildOrphan"),
+    entry(-738, "_LVOChildFree"),
+    entry(-732, "_LVOStackSwap"),
+    entry(-726, "_LVOColdReboot"),
+    entry(-720, "_LVOAttemptSemaphoreShared"),
+    entry(-714, "_LVOFreePooled"),
+    entry(-708, "_LVOAllocPooled"),
+    entry(-702, "_LVODeletePool"),
+    entry(-696, "_LVOCreatePool"),
+    entry(-690, "_LVOFreeVec"),
+    entry(-684, "_LVOAllocVec"),
+    entry(-678, "_LVOObtainSemaphoreShared"),
+    entry(-672, "_LVODeleteMsgPort"),
+    entry(-666, "_LVOCreateMsgPort"),
+    entry(-660, "_LVODeleteIORequest"),
+    entry(-654, "_LVOCreateIORequest"),
+    entry(-648, "_LVOCacheControl"),
+    entry(-642, "_LVOCacheClearE"),
+    entry(-636, "_LVOCacheClearU"),
+    entry(-630, "_LVOCopyMemQuick"),
+    entry(-624, "_LVOCopyMem"),
+    entry(-618, "_LVOAddMemList"),
+    entry(-612, "_LVOSumKickData"),
+    entry(-606, "_LVORemSemaphore"),
+    entry(-600, "_LVOAddSemaphore"),
+    entry(-594, "_LVOFindSemaphore"),
+    entry(-588, "_LVOReleaseSemaphoreList"),
+    entry(-582, "_LVOObtainSemaphoreList"),
+    entry(-576, "_LVOAttemptSemaphore"),
+    entry(-570, "_LVOReleaseSemaphore"),
+    entry(-564, "_LVOObtainSemaphore"),
+    entry(-558, "_LVOInitSemaphore"),
+    entry(-552, "_LVOOpenLibrary"),
+    entry(-546, "_LVOVacate"),
+    entry(-540, "_LVOProcure"),
+    entry(-534, "_LVOTypeOfMem"),
+    entry(-528, "_LVOGetCC"),
+    entry(-522, "_LVORawDoFmt"),
+    entry(-516, "_LVORawPutChar"),
+    entry(-510, "_LVORawMayGetChar"),
+    entry(-498, "_LVOOpenResource"),
+    entry(-492, "_LVORemResource"),
+    entry(-486, "_LVOAddResource"),
+    entry(-480, "_LVOAbortIO"),
+    entry(-474, "_LVOWaitIO"),
+    entry(-468, "_LVOCheckIO"),
+    entry(-462, "_LVOSendIO"),
+    entry(-456, "_LVODoIO"),
+    entry(-450, "_LVOCloseDevice"),
+    entry(-444, "_LVOOpenDevice"),
+    entry(-438, "_LVORemDevice"),
+    entry(-432, "_LVOAddDevice"),
+    entry(-426, "_LVOSumLibrary"),
+    entry(-420, "_LVOSetFunction"),
+    entry(-414, "_LVOCloseLibrary"),
+    entry(-408, "_LVOOldOpenLibrary"),
+    entry(-402, "_LVORemLibrary"),
+    entry(-396, "_LVOAddLibrary"),
+    entry(-390, "_LVOFindPort"),
+    entry(-384, "_LVOWaitPort"),
+    entry(-378, "_LVOReplyMsg"),
+    entry(-372, "_LVOGetMsg"),
+    entry(-366, "_LVOPutMsg"),
+    entry(-360, "_LVORemPort"),
+    entry(-354, "_LVOAddPort"),
+    entry(-348, "_LVOFreeTrap"),
+    entry(-342, "_LVOAllocTrap"),
+    entry(-336, "_LVOFreeSignal"),
+    entry(-330, "_LVOAllocSignal"),
+    entry(-324, "_LVOSignal"),
+    entry(-318, "_LVOWait"),
+    entry(-312, "_LVOSetExcept"),
+    entry(-306, "_LVOSetSignal"),
+    entry(-300, "_LVOSetTaskPri"),
+    entry(-294, "_LVOFindTask"),
+    entry(-288, "_LVORemTask"),
+    entry(-282, "_LVOAddTask"),
+    entry(-276, "_LVOFindName"),
+    entry(-270, "_LVOEnqueue"),
+    entry(-264, "_LVORemTail"),
+    entry(-258, "_LVORemHead"),
+    entry(-252, "_LVORemove"),
+    entry(-246, "_LVOAddTail"),
+    entry(-240, "_LVOAddHead"),
+    entry(-234, "_LVOInsert"),
+    entry(-228, "_LVOFreeEntry"),
+    entry(-222, "_LVOAllocEntry"),
+    entry(-216, "_LVOAvailMem"),
+    entry(-210, "_LVOFreeMem"),
+    entry(-204, "_LVOAllocAbs"),
+    entry(-198, "_LVOAllocMem"),
+    entry(-192, "_LVODeallocate"),
+    entry(-186, "_LVOAllocate"),
+    entry(-180, "_LVOCause"),
+    entry(-174, "_LVORemIntServer"),
+    entry(-168, "_LVOAddIntServer"),
+    entry(-162, "_LVOSetIntVector"),
+    entry(-156, "_LVOUserState"),
+    entry(-150, "_LVOSuperState"),
+    entry(-144, "_LVOSetSR"),
+    entry(-138, "_LVOPermit"),
+    entry(-132, "_LVOForbid"),
+    entry(-126, "_LVOEnable"),
+    entry(-120, "_LVODisable"),
+    entry(-114, "_LVODebug"),
+    entry(-108, "_LVOAlert"),
+    entry(-102, "_LVOInitResident"),
+    entry(-96, "_LVOFindResident"),
+    entry(-90, "_LVOMakeFunctions"),
+    entry(-84, "_LVOMakeLibrary"),
+    entry(-78, "_LVOInitStruct"),
+    entry(-72, "_LVOInitCode"),
+    entry(-66, "_LVOException"),
+    entry(-60, "_LVODispatch"),
+    entry(-54, "_LVOSwitch"),
+    entry(-48, "_LVOReschedule"),
+    entry(-42, "_LVOSchedule"),
+    entry(-36, "_LVOExitIntr"),
+    entry(-30, "_LVOSupervisor"),
 ];
 
 static DOS_ENTRIES: &[LvoEntry] = &[
-    LvoEntry {
-        offset: -1026,
-        name: "_LVOGetCurrentDir",
-    },
-    LvoEntry {
-        offset: -1014,
-        name: "_LVOVolumeRequestHook",
-    },
-    LvoEntry {
-        offset: -996,
-        name: "_LVOSetOwner",
-    },
-    LvoEntry {
-        offset: -990,
-        name: "_LVOExAllEnd",
-    },
-    LvoEntry {
-        offset: -984,
-        name: "_LVOSameDevice",
-    },
-    LvoEntry {
-        offset: -978,
-        name: "_LVODosGetString",
-    },
-    LvoEntry {
-        offset: -972,
-        name: "_LVOMatchPatternNoCase",
-    },
-    LvoEntry {
-        offset: -966,
-        name: "_LVOParsePatternNoCase",
-    },
-    LvoEntry {
-        offset: -954,
-        name: "_LVOVPrintf",
-    },
-    LvoEntry {
-        offset: -948,
-        name: "_LVOPutStr",
-    },
-    LvoEntry {
-        offset: -942,
-        name: "_LVOWriteChars",
-    },
-    LvoEntry {
-        offset: -936,
-        name: "_LVOCliInitRun",
-    },
-    LvoEntry {
-        offset: -930,
-        name: "_LVOCliInitNewcli",
-    },
-    LvoEntry {
-        offset: -924,
-        name: "_LVOCliInit",
-    },
-    LvoEntry {
-        offset: -918,
-        name: "_LVOFindVar",
-    },
-    LvoEntry {
-        offset: -912,
-        name: "_LVODeleteVar",
-    },
-    LvoEntry {
-        offset: -906,
-        name: "_LVOGetVar",
-    },
-    LvoEntry {
-        offset: -900,
-        name: "_LVOSetVar",
-    },
-    LvoEntry {
-        offset: -894,
-        name: "_LVOEndNotify",
-    },
-    LvoEntry {
-        offset: -888,
-        name: "_LVOStartNotify",
-    },
-    LvoEntry {
-        offset: -882,
-        name: "_LVOAddPart",
-    },
-    LvoEntry {
-        offset: -876,
-        name: "_LVOPathPart",
-    },
-    LvoEntry {
-        offset: -870,
-        name: "_LVOFilePart",
-    },
-    LvoEntry {
-        offset: -858,
-        name: "_LVOFreeArgs",
-    },
-    LvoEntry {
-        offset: -846,
-        name: "_LVOMatchPattern",
-    },
-    LvoEntry {
-        offset: -840,
-        name: "_LVOParsePattern",
-    },
-    LvoEntry {
-        offset: -834,
-        name: "_LVOMatchEnd",
-    },
-    LvoEntry {
-        offset: -828,
-        name: "_LVOMatchNext",
-    },
-    LvoEntry {
-        offset: -822,
-        name: "_LVOMatchFirst",
-    },
-    LvoEntry {
-        offset: -816,
-        name: "_LVOStrToLong",
-    },
-    LvoEntry {
-        offset: -810,
-        name: "_LVOReadItem",
-    },
-    LvoEntry {
-        offset: -804,
-        name: "_LVOFindArg",
-    },
-    LvoEntry {
-        offset: -798,
-        name: "_LVOReadArgs",
-    },
-    LvoEntry {
-        offset: -792,
-        name: "_LVOCheckSignal",
-    },
-    LvoEntry {
-        offset: -786,
-        name: "_LVORemSegment",
-    },
-    LvoEntry {
-        offset: -780,
-        name: "_LVOFindSegment",
-    },
-    LvoEntry {
-        offset: -774,
-        name: "_LVOAddSegment",
-    },
-    LvoEntry {
-        offset: -768,
-        name: "_LVONewLoadSeg",
-    },
-    LvoEntry {
-        offset: -762,
-        name: "_LVOInternalUnLoadSeg",
-    },
-    LvoEntry {
-        offset: -756,
-        name: "_LVOInternalLoadSeg",
-    },
-    LvoEntry {
-        offset: -750,
-        name: "_LVOStrToDate",
-    },
-    LvoEntry {
-        offset: -744,
-        name: "_LVODateToStr",
-    },
-    LvoEntry {
-        offset: -738,
-        name: "_LVOCompareDates",
-    },
-    LvoEntry {
-        offset: -732,
-        name: "_LVOAddBuffers",
-    },
-    LvoEntry {
-        offset: -726,
-        name: "_LVOInhibit",
-    },
-    LvoEntry {
-        offset: -720,
-        name: "_LVORelabel",
-    },
-    LvoEntry {
-        offset: -714,
-        name: "_LVOFormat",
-    },
-    LvoEntry {
-        offset: -708,
-        name: "_LVOIsFileSystem",
-    },
-    LvoEntry {
-        offset: -702,
-        name: "_LVOFreeDosEntry",
-    },
-    LvoEntry {
-        offset: -696,
-        name: "_LVOMakeDosEntry",
-    },
-    LvoEntry {
-        offset: -690,
-        name: "_LVONextDosEntry",
-    },
-    LvoEntry {
-        offset: -684,
-        name: "_LVOFindDosEntry",
-    },
-    LvoEntry {
-        offset: -678,
-        name: "_LVOAddDosEntry",
-    },
-    LvoEntry {
-        offset: -672,
-        name: "_LVORemDosEntry",
-    },
-    LvoEntry {
-        offset: -666,
-        name: "_LVOAttemptLockDosList",
-    },
-    LvoEntry {
-        offset: -660,
-        name: "_LVOUnLockDosList",
-    },
-    LvoEntry {
-        offset: -654,
-        name: "_LVOLockDosList",
-    },
-    LvoEntry {
-        offset: -648,
-        name: "_LVOFreeDeviceProc",
-    },
-    LvoEntry {
-        offset: -642,
-        name: "_LVOGetDeviceProc",
-    },
-    LvoEntry {
-        offset: -636,
-        name: "_LVORemAssignList",
-    },
-    LvoEntry {
-        offset: -630,
-        name: "_LVOAssignAdd",
-    },
-    LvoEntry {
-        offset: -624,
-        name: "_LVOAssignPath",
-    },
-    LvoEntry {
-        offset: -618,
-        name: "_LVOAssignLate",
-    },
-    LvoEntry {
-        offset: -612,
-        name: "_LVOAssignLock",
-    },
-    LvoEntry {
-        offset: -606,
-        name: "_LVOSystemTagList",
-    },
-    LvoEntry {
-        offset: -600,
-        name: "_LVOGetProgramDir",
-    },
-    LvoEntry {
-        offset: -594,
-        name: "_LVOSetProgramDir",
-    },
-    LvoEntry {
-        offset: -588,
-        name: "_LVOGetPrompt",
-    },
-    LvoEntry {
-        offset: -582,
-        name: "_LVOSetPrompt",
-    },
-    LvoEntry {
-        offset: -576,
-        name: "_LVOGetProgramName",
-    },
-    LvoEntry {
-        offset: -570,
-        name: "_LVOSetProgramName",
-    },
-    LvoEntry {
-        offset: -564,
-        name: "_LVOGetCurrentDirName",
-    },
-    LvoEntry {
-        offset: -558,
-        name: "_LVOSetCurrentDirName",
-    },
-    LvoEntry {
-        offset: -552,
-        name: "_LVOMaxCli",
-    },
-    LvoEntry {
-        offset: -546,
-        name: "_LVOFindCliProc",
-    },
-    LvoEntry {
-        offset: -540,
-        name: "_LVOSetArgStr",
-    },
-    LvoEntry {
-        offset: -534,
-        name: "_LVOGetArgStr",
-    },
-    LvoEntry {
-        offset: -528,
-        name: "_LVOSetFileSysTask",
-    },
-    LvoEntry {
-        offset: -522,
-        name: "_LVOGetFileSysTask",
-    },
-    LvoEntry {
-        offset: -516,
-        name: "_LVOSetConsoleTask",
-    },
-    LvoEntry {
-        offset: -510,
-        name: "_LVOGetConsoleTask",
-    },
-    LvoEntry {
-        offset: -504,
-        name: "_LVORunCommand",
-    },
-    LvoEntry {
-        offset: -498,
-        name: "_LVOCreateNewProc",
-    },
-    LvoEntry {
-        offset: -492,
-        name: "_LVOCli",
-    },
-    LvoEntry {
-        offset: -480,
-        name: "_LVOErrorReport",
-    },
-    LvoEntry {
-        offset: -474,
-        name: "_LVOPrintFault",
-    },
-    LvoEntry {
-        offset: -468,
-        name: "_LVOFault",
-    },
-    LvoEntry {
-        offset: -462,
-        name: "_LVOSetIoErr",
-    },
-    LvoEntry {
-        offset: -456,
-        name: "_LVOSetFileSize",
-    },
-    LvoEntry {
-        offset: -450,
-        name: "_LVOChangeMode",
-    },
-    LvoEntry {
-        offset: -444,
-        name: "_LVOMakeLink",
-    },
-    LvoEntry {
-        offset: -438,
-        name: "_LVOReadLink",
-    },
-    LvoEntry {
-        offset: -432,
-        name: "_LVOExAll",
-    },
-    LvoEntry {
-        offset: -426,
-        name: "_LVOSetMode",
-    },
-    LvoEntry {
-        offset: -420,
-        name: "_LVOSameLock",
-    },
-    LvoEntry {
-        offset: -414,
-        name: "_LVOSplitName",
-    },
-    LvoEntry {
-        offset: -408,
-        name: "_LVONameFromFH",
-    },
-    LvoEntry {
-        offset: -402,
-        name: "_LVONameFromLock",
-    },
-    LvoEntry {
-        offset: -396,
-        name: "_LVOSetFileDate",
-    },
-    LvoEntry {
-        offset: -390,
-        name: "_LVOExamineFH",
-    },
-    LvoEntry {
-        offset: -384,
-        name: "_LVOParentOfFH",
-    },
-    LvoEntry {
-        offset: -378,
-        name: "_LVOOpenFromLock",
-    },
-    LvoEntry {
-        offset: -372,
-        name: "_LVODupLockFromFH",
-    },
-    LvoEntry {
-        offset: -366,
-        name: "_LVOSetVBuf",
-    },
-    LvoEntry {
-        offset: -360,
-        name: "_LVOFlush",
-    },
-    LvoEntry {
-        offset: -354,
-        name: "_LVOVFPrintf",
-    },
-    LvoEntry {
-        offset: -348,
-        name: "_LVOVFWritef",
-    },
-    LvoEntry {
-        offset: -342,
-        name: "_LVOFPuts",
-    },
-    LvoEntry {
-        offset: -336,
-        name: "_LVOFGets",
-    },
-    LvoEntry {
-        offset: -330,
-        name: "_LVOFWrite",
-    },
-    LvoEntry {
-        offset: -324,
-        name: "_LVOFRead",
-    },
-    LvoEntry {
-        offset: -318,
-        name: "_LVOUnGetC",
-    },
-    LvoEntry {
-        offset: -312,
-        name: "_LVOFPutC",
-    },
-    LvoEntry {
-        offset: -306,
-        name: "_LVOFGetC",
-    },
-    LvoEntry {
-        offset: -300,
-        name: "_LVOSelectOutput",
-    },
-    LvoEntry {
-        offset: -294,
-        name: "_LVOSelectInput",
-    },
-    LvoEntry {
-        offset: -288,
-        name: "_LVOUnLockRecords",
-    },
-    LvoEntry {
-        offset: -282,
-        name: "_LVOUnLockRecord",
-    },
-    LvoEntry {
-        offset: -276,
-        name: "_LVOLockRecords",
-    },
-    LvoEntry {
-        offset: -270,
-        name: "_LVOLockRecord",
-    },
-    LvoEntry {
-        offset: -264,
-        name: "_LVOAbortPkt",
-    },
-    LvoEntry {
-        offset: -258,
-        name: "_LVOReplyPkt",
-    },
-    LvoEntry {
-        offset: -252,
-        name: "_LVOWaitPkt",
-    },
-    LvoEntry {
-        offset: -246,
-        name: "_LVOSendPkt",
-    },
-    LvoEntry {
-        offset: -240,
-        name: "_LVODoPkt",
-    },
-    LvoEntry {
-        offset: -234,
-        name: "_LVOFreeDosObject",
-    },
-    LvoEntry {
-        offset: -228,
-        name: "_LVOAllocDosObject",
-    },
-    LvoEntry {
-        offset: -222,
-        name: "_LVOExecute",
-    },
-    LvoEntry {
-        offset: -216,
-        name: "_LVOIsInteractive",
-    },
-    LvoEntry {
-        offset: -210,
-        name: "_LVOParentDir",
-    },
-    LvoEntry {
-        offset: -204,
-        name: "_LVOWaitForChar",
-    },
-    LvoEntry {
-        offset: -198,
-        name: "_LVODelay",
-    },
-    LvoEntry {
-        offset: -192,
-        name: "_LVODateStamp",
-    },
-    LvoEntry {
-        offset: -186,
-        name: "_LVOSetProtection",
-    },
-    LvoEntry {
-        offset: -180,
-        name: "_LVOSetComment",
-    },
-    LvoEntry {
-        offset: -174,
-        name: "_LVODeviceProc",
-    },
-    LvoEntry {
-        offset: -156,
-        name: "_LVOUnLoadSeg",
-    },
-    LvoEntry {
-        offset: -150,
-        name: "_LVOLoadSeg",
-    },
-    LvoEntry {
-        offset: -144,
-        name: "_LVOExit",
-    },
-    LvoEntry {
-        offset: -138,
-        name: "_LVOCreateProc",
-    },
-    LvoEntry {
-        offset: -132,
-        name: "_LVOIoErr",
-    },
-    LvoEntry {
-        offset: -126,
-        name: "_LVOCurrentDir",
-    },
-    LvoEntry {
-        offset: -120,
-        name: "_LVOCreateDir",
-    },
-    LvoEntry {
-        offset: -114,
-        name: "_LVOInfo",
-    },
-    LvoEntry {
-        offset: -108,
-        name: "_LVOExNext",
-    },
-    LvoEntry {
-        offset: -102,
-        name: "_LVOExamine",
-    },
-    LvoEntry {
-        offset: -96,
-        name: "_LVODupLock",
-    },
-    LvoEntry {
-        offset: -90,
-        name: "_LVOUnLock",
-    },
-    LvoEntry {
-        offset: -84,
-        name: "_LVOLock",
-    },
-    LvoEntry {
-        offset: -78,
-        name: "_LVORename",
-    },
-    LvoEntry {
-        offset: -72,
-        name: "_LVODeleteFile",
-    },
-    LvoEntry {
-        offset: -66,
-        name: "_LVOSeek",
-    },
-    LvoEntry {
-        offset: -60,
-        name: "_LVOOutput",
-    },
-    LvoEntry {
-        offset: -54,
-        name: "_LVOInput",
-    },
-    LvoEntry {
-        offset: -48,
-        name: "_LVOWrite",
-    },
-    LvoEntry {
-        offset: -42,
-        name: "_LVORead",
-    },
-    LvoEntry {
-        offset: -36,
-        name: "_LVOClose",
-    },
-    LvoEntry {
-        offset: -30,
-        name: "_LVOOpen",
-    },
+    entry(-1026, "_LVOGetCurrentDir"),
+    entry(-1014, "_LVOVolumeRequestHook"),
+    entry(-996, "_LVOSetOwner"),
+    entry(-990, "_LVOExAllEnd"),
+    entry(-984, "_LVOSameDevice"),
+    entry(-978, "_LVODosGetString"),
+    entry(-972, "_LVOMatchPatternNoCase"),
+    entry(-966, "_LVOParsePatternNoCase"),
+    entry(-954, "_LVOVPrintf"),
+    entry(-948, "_LVOPutStr"),
+    entry(-942, "_LVOWriteChars"),
+    entry(-936, "_LVOCliInitRun"),
+    entry(-930, "_LVOCliInitNewcli"),
+    entry(-924, "_LVOCliInit"),
+    entry(-918, "_LVOFindVar"),
+    entry(-912, "_LVODeleteVar"),
+    entry(-906, "_LVOGetVar"),
+    entry(-900, "_LVOSetVar"),
+    entry(-894, "_LVOEndNotify"),
+    entry(-888, "_LVOStartNotify"),
+    entry(-882, "_LVOAddPart"),
+    entry(-876, "_LVOPathPart"),
+    entry(-870, "_LVOFilePart"),
+    entry(-858, "_LVOFreeArgs"),
+    entry(-846, "_LVOMatchPattern"),
+    entry(-840, "_LVOParsePattern"),
+    entry(-834, "_LVOMatchEnd"),
+    entry(-828, "_LVOMatchNext"),
+    entry(-822, "_LVOMatchFirst"),
+    entry(-816, "_LVOStrToLong"),
+    entry(-810, "_LVOReadItem"),
+    entry(-804, "_LVOFindArg"),
+    entry(-798, "_LVOReadArgs"),
+    entry(-792, "_LVOCheckSignal"),
+    entry(-786, "_LVORemSegment"),
+    entry(-780, "_LVOFindSegment"),
+    entry(-774, "_LVOAddSegment"),
+    entry(-768, "_LVONewLoadSeg"),
+    entry(-762, "_LVOInternalUnLoadSeg"),
+    entry(-756, "_LVOInternalLoadSeg"),
+    entry(-750, "_LVOStrToDate"),
+    entry(-744, "_LVODateToStr"),
+    entry(-738, "_LVOCompareDates"),
+    entry(-732, "_LVOAddBuffers"),
+    entry(-726, "_LVOInhibit"),
+    entry(-720, "_LVORelabel"),
+    entry(-714, "_LVOFormat"),
+    entry(-708, "_LVOIsFileSystem"),
+    entry(-702, "_LVOFreeDosEntry"),
+    entry(-696, "_LVOMakeDosEntry"),
+    entry(-690, "_LVONextDosEntry"),
+    entry(-684, "_LVOFindDosEntry"),
+    entry(-678, "_LVOAddDosEntry"),
+    entry(-672, "_LVORemDosEntry"),
+    entry(-666, "_LVOAttemptLockDosList"),
+    entry(-660, "_LVOUnLockDosList"),
+    entry(-654, "_LVOLockDosList"),
+    entry(-648, "_LVOFreeDeviceProc"),
+    entry(-642, "_LVOGetDeviceProc"),
+    entry(-636, "_LVORemAssignList"),
+    entry(-630, "_LVOAssignAdd"),
+    entry(-624, "_LVOAssignPath"),
+    entry(-618, "_LVOAssignLate"),
+    entry(-612, "_LVOAssignLock"),
+    entry(-606, "_LVOSystemTagList"),
+    entry(-600, "_LVOGetProgramDir"),
+    entry(-594, "_LVOSetProgramDir"),
+    entry(-588, "_LVOGetPrompt"),
+    entry(-582, "_LVOSetPrompt"),
+    entry(-576, "_LVOGetProgramName"),
+    entry(-570, "_LVOSetProgramName"),
+    entry(-564, "_LVOGetCurrentDirName"),
+    entry(-558, "_LVOSetCurrentDirName"),
+    entry(-552, "_LVOMaxCli"),
+    entry(-546, "_LVOFindCliProc"),
+    entry(-540, "_LVOSetArgStr"),
+    entry(-534, "_LVOGetArgStr"),
+    entry(-528, "_LVOSetFileSysTask"),
+    entry(-522, "_LVOGetFileSysTask"),
+    entry(-516, "_LVOSetConsoleTask"),
+    entry(-510, "_LVOGetConsoleTask"),
+    entry(-504, "_LVORunCommand"),
+    entry(-498, "_LVOCreateNewProc"),
+    entry(-492, "_LVOCli"),
+    entry(-480, "_LVOErrorReport"),
+    entry(-474, "_LVOPrintFault"),
+    entry(-468, "_LVOFault"),
+    entry(-462, "_LVOSetIoErr"),
+    entry(-456, "_LVOSetFileSize"),
+    entry(-450, "_LVOChangeMode"),
+    entry(-444, "_LVOMakeLink"),
+    entry(-438, "_LVOReadLink"),
+    entry(-432, "_LVOExAll"),
+    entry(-426, "_LVOSetMode"),
+    entry(-420, "_LVOSameLock"),
+    entry(-414, "_LVOSplitName"),
+    entry(-408, "_LVONameFromFH"),
+    entry(-402, "_LVONameFromLock"),
+    entry(-396, "_LVOSetFileDate"),
+    entry(-390, "_LVOExamineFH"),
+    entry(-384, "_LVOParentOfFH"),
+    entry(-378, "_LVOOpenFromLock"),
+    entry(-372, "_LVODupLockFromFH"),
+    entry(-366, "_LVOSetVBuf"),
+    entry(-360, "_LVOFlush"),
+    entry(-354, "_LVOVFPrintf"),
+    entry(-348, "_LVOVFWritef"),
+    entry(-342, "_LVOFPuts"),
+    entry(-336, "_LVOFGets"),
+    entry(-330, "_LVOFWrite"),
+    entry(-324, "_LVOFRead"),
+    entry(-318, "_LVOUnGetC"),
+    entry(-312, "_LVOFPutC"),
+    entry(-306, "_LVOFGetC"),
+    entry(-300, "_LVOSelectOutput"),
+    entry(-294, "_LVOSelectInput"),
+    entry(-288, "_LVOUnLockRecords"),
+    entry(-282, "_LVOUnLockRecord"),
+    entry(-276, "_LVOLockRecords"),
+    entry(-270, "_LVOLockRecord"),
+    entry(-264, "_LVOAbortPkt"),
+    entry(-258, "_LVOReplyPkt"),
+    entry(-252, "_LVOWaitPkt"),
+    entry(-246, "_LVOSendPkt"),
+    entry(-240, "_LVODoPkt"),
+    entry(-234, "_LVOFreeDosObject"),
+    entry(-228, "_LVOAllocDosObject"),
+    entry(-222, "_LVOExecute"),
+    entry(-216, "_LVOIsInteractive"),
+    entry(-210, "_LVOParentDir"),
+    entry(-204, "_LVOWaitForChar"),
+    entry(-198, "_LVODelay"),
+    entry(-192, "_LVODateStamp"),
+    entry(-186, "_LVOSetProtection"),
+    entry(-180, "_LVOSetComment"),
+    entry(-174, "_LVODeviceProc"),
+    entry(-156, "_LVOUnLoadSeg"),
+    entry(-150, "_LVOLoadSeg"),
+    entry(-144, "_LVOExit"),
+    entry(-138, "_LVOCreateProc"),
+    entry(-132, "_LVOIoErr"),
+    entry(-126, "_LVOCurrentDir"),
+    entry(-120, "_LVOCreateDir"),
+    entry(-114, "_LVOInfo"),
+    entry(-108, "_LVOExNext"),
+    entry(-102, "_LVOExamine"),
+    entry(-96, "_LVODupLock"),
+    entry(-90, "_LVOUnLock"),
+    entry(-84, "_LVOLock"),
+    entry(-78, "_LVORename"),
+    entry(-72, "_LVODeleteFile"),
+    entry(-66, "_LVOSeek"),
+    entry(-60, "_LVOOutput"),
+    entry(-54, "_LVOInput"),
+    entry(-48, "_LVOWrite"),
+    entry(-42, "_LVORead"),
+    entry(-36, "_LVOClose"),
+    entry(-30, "_LVOOpen"),
 ];
 
 static INTUITION_ENTRIES: &[LvoEntry] = &[
-    LvoEntry {
-        offset: -840,
-        name: "_LVOHideWindow",
-    },
-    LvoEntry {
-        offset: -834,
-        name: "_LVOShowWindow",
-    },
-    LvoEntry {
-        offset: -828,
-        name: "_LVOHelpControl",
-    },
-    LvoEntry {
-        offset: -822,
-        name: "_LVOTimedDisplayAlert",
-    },
-    LvoEntry {
-        offset: -816,
-        name: "_LVOSetWindowPointerA",
-    },
-    LvoEntry {
-        offset: -810,
-        name: "_LVODoGadgetMethodA",
-    },
-    LvoEntry {
-        offset: -804,
-        name: "_LVOLendMenus",
-    },
-    LvoEntry {
-        offset: -798,
-        name: "_LVOScrollWindowRaster",
-    },
-    LvoEntry {
-        offset: -792,
-        name: "_LVOScreenPosition",
-    },
-    LvoEntry {
-        offset: -786,
-        name: "_LVOScreenDepth",
-    },
-    LvoEntry {
-        offset: -780,
-        name: "_LVOChangeScreenBuffer",
-    },
-    LvoEntry {
-        offset: -774,
-        name: "_LVOFreeScreenBuffer",
-    },
-    LvoEntry {
-        offset: -768,
-        name: "_LVOAllocScreenBuffer",
-    },
-    LvoEntry {
-        offset: -714,
-        name: "_LVOFreeClass",
-    },
-    LvoEntry {
-        offset: -708,
-        name: "_LVORemoveClass",
-    },
-    LvoEntry {
-        offset: -702,
-        name: "_LVOResetMenuStrip",
-    },
-    LvoEntry {
-        offset: -696,
-        name: "_LVOFreeScreenDrawInfo",
-    },
-    LvoEntry {
-        offset: -690,
-        name: "_LVOGetScreenDrawInfo",
-    },
-    LvoEntry {
-        offset: -684,
-        name: "_LVOAddClass",
-    },
-    LvoEntry {
-        offset: -678,
-        name: "_LVOMakeClass",
-    },
-    LvoEntry {
-        offset: -666,
-        name: "_LVONextObject",
-    },
-    LvoEntry {
-        offset: -660,
-        name: "_LVOSetGadgetAttrsA",
-    },
-    LvoEntry {
-        offset: -654,
-        name: "_LVOGetAttr",
-    },
-    LvoEntry {
-        offset: -648,
-        name: "_LVOSetAttrsA",
-    },
-    LvoEntry {
-        offset: -642,
-        name: "_LVODisposeObject",
-    },
-    LvoEntry {
-        offset: -636,
-        name: "_LVONewObjectA",
-    },
-    LvoEntry {
-        offset: -630,
-        name: "_LVOEraseImage",
-    },
-    LvoEntry {
-        offset: -624,
-        name: "_LVOPointInImage",
-    },
-    LvoEntry {
-        offset: -618,
-        name: "_LVODrawImageState",
-    },
-    LvoEntry {
-        offset: -612,
-        name: "_LVOOpenScreenTagList",
-    },
-    LvoEntry {
-        offset: -606,
-        name: "_LVOOpenWindowTagList",
-    },
-    LvoEntry {
-        offset: -600,
-        name: "_LVOSysReqHandler",
-    },
-    LvoEntry {
-        offset: -594,
-        name: "_LVOBuildEasyRequestArgs",
-    },
-    LvoEntry {
-        offset: -588,
-        name: "_LVOEasyRequestArgs",
-    },
-    LvoEntry {
-        offset: -582,
-        name: "_LVOGetDefaultPubScreen",
-    },
-    LvoEntry {
-        offset: -570,
-        name: "_LVOGadgetMouse",
-    },
-    LvoEntry {
-        offset: -564,
-        name: "_LVOReleaseGIRPort",
-    },
-    LvoEntry {
-        offset: -558,
-        name: "_LVOObtainGIRPort",
-    },
-    LvoEntry {
-        offset: -552,
-        name: "_LVOPubScreenStatus",
-    },
-    LvoEntry {
-        offset: -546,
-        name: "_LVOSetPubScreenModes",
-    },
-    LvoEntry {
-        offset: -540,
-        name: "_LVOSetDefaultPubScreen",
-    },
-    LvoEntry {
-        offset: -534,
-        name: "_LVONextPubScreen",
-    },
-    LvoEntry {
-        offset: -528,
-        name: "_LVOUnlockPubScreenList",
-    },
-    LvoEntry {
-        offset: -522,
-        name: "_LVOLockPubScreenList",
-    },
-    LvoEntry {
-        offset: -516,
-        name: "_LVOUnlockPubScreen",
-    },
-    LvoEntry {
-        offset: -510,
-        name: "_LVOLockPubScreen",
-    },
-    LvoEntry {
-        offset: -504,
-        name: "_LVOZipWindow",
-    },
-    LvoEntry {
-        offset: -498,
-        name: "_LVOSetMouseQueue",
-    },
-    LvoEntry {
-        offset: -492,
-        name: "_LVOSetEditHook",
-    },
-    LvoEntry {
-        offset: -486,
-        name: "_LVOChangeWindowBox",
-    },
-    LvoEntry {
-        offset: -480,
-        name: "_LVOMoveWindowInFrontOf",
-    },
-    LvoEntry {
-        offset: -474,
-        name: "_LVOQueryOverscan",
-    },
-    LvoEntry {
-        offset: -468,
-        name: "_LVONewModifyProp",
-    },
-    LvoEntry {
-        offset: -462,
-        name: "_LVOActivateGadget",
-    },
-    LvoEntry {
-        offset: -456,
-        name: "_LVORefreshWindowFrame",
-    },
-    LvoEntry {
-        offset: -450,
-        name: "_LVOActivateWindow",
-    },
-    LvoEntry {
-        offset: -444,
-        name: "_LVORemoveGList",
-    },
-    LvoEntry {
-        offset: -438,
-        name: "_LVOAddGList",
-    },
-    LvoEntry {
-        offset: -432,
-        name: "_LVORefreshGList",
-    },
-    LvoEntry {
-        offset: -426,
-        name: "_LVOGetScreenData",
-    },
-    LvoEntry {
-        offset: -420,
-        name: "_LVOUnlockIBase",
-    },
-    LvoEntry {
-        offset: -414,
-        name: "_LVOLockIBase",
-    },
-    LvoEntry {
-        offset: -408,
-        name: "_LVOFreeRemember",
-    },
-    LvoEntry {
-        offset: -402,
-        name: "_LVOAlohaWorkbench",
-    },
-    LvoEntry {
-        offset: -396,
-        name: "_LVOAllocRemember",
-    },
-    LvoEntry {
-        offset: -390,
-        name: "_LVORethinkDisplay",
-    },
-    LvoEntry {
-        offset: -384,
-        name: "_LVORemakeDisplay",
-    },
-    LvoEntry {
-        offset: -378,
-        name: "_LVOMakeScreen",
-    },
-    LvoEntry {
-        offset: -372,
-        name: "_LVOFreeSysRequest",
-    },
-    LvoEntry {
-        offset: -366,
-        name: "_LVOEndRefresh",
-    },
-    LvoEntry {
-        offset: -360,
-        name: "_LVOBuildSysRequest",
-    },
-    LvoEntry {
-        offset: -354,
-        name: "_LVOBeginRefresh",
-    },
-    LvoEntry {
-        offset: -348,
-        name: "_LVOAutoRequest",
-    },
-    LvoEntry {
-        offset: -342,
-        name: "_LVOWBenchToFront",
-    },
-    LvoEntry {
-        offset: -336,
-        name: "_LVOWBenchToBack",
-    },
-    LvoEntry {
-        offset: -330,
-        name: "_LVOIntuiTextLength",
-    },
-    LvoEntry {
-        offset: -324,
-        name: "_LVOSetPrefs",
-    },
-    LvoEntry {
-        offset: -318,
-        name: "_LVOWindowLimits",
-    },
-    LvoEntry {
-        offset: -312,
-        name: "_LVOWindowToFront",
-    },
-    LvoEntry {
-        offset: -306,
-        name: "_LVOWindowToBack",
-    },
-    LvoEntry {
-        offset: -300,
-        name: "_LVOViewPortAddress",
-    },
-    LvoEntry {
-        offset: -294,
-        name: "_LVOViewAddress",
-    },
-    LvoEntry {
-        offset: -288,
-        name: "_LVOSizeWindow",
-    },
-    LvoEntry {
-        offset: -282,
-        name: "_LVOShowTitle",
-    },
-    LvoEntry {
-        offset: -276,
-        name: "_LVOSetWindowTitles",
-    },
-    LvoEntry {
-        offset: -270,
-        name: "_LVOSetPointer",
-    },
-    LvoEntry {
-        offset: -264,
-        name: "_LVOSetMenuStrip",
-    },
-    LvoEntry {
-        offset: -258,
-        name: "_LVOSetDMRequest",
-    },
-    LvoEntry {
-        offset: -252,
-        name: "_LVOScreenToFront",
-    },
-    LvoEntry {
-        offset: -246,
-        name: "_LVOScreenToBack",
-    },
-    LvoEntry {
-        offset: -240,
-        name: "_LVORequest",
-    },
-    LvoEntry {
-        offset: -234,
-        name: "_LVOReportMouse",
-    },
-    LvoEntry {
-        offset: -228,
-        name: "_LVORemoveGadget",
-    },
-    LvoEntry {
-        offset: -222,
-        name: "_LVORefreshGadgets",
-    },
-    LvoEntry {
-        offset: -216,
-        name: "_LVOPrintIText",
-    },
-    LvoEntry {
-        offset: -210,
-        name: "_LVOOpenWorkBench",
-    },
-    LvoEntry {
-        offset: -204,
-        name: "_LVOOpenWindow",
-    },
-    LvoEntry {
-        offset: -198,
-        name: "_LVOOpenScreen",
-    },
-    LvoEntry {
-        offset: -192,
-        name: "_LVOOnMenu",
-    },
-    LvoEntry {
-        offset: -186,
-        name: "_LVOOnGadget",
-    },
-    LvoEntry {
-        offset: -180,
-        name: "_LVOOffMenu",
-    },
-    LvoEntry {
-        offset: -174,
-        name: "_LVOOffGadget",
-    },
-    LvoEntry {
-        offset: -168,
-        name: "_LVOMoveWindow",
-    },
-    LvoEntry {
-        offset: -162,
-        name: "_LVOMoveScreen",
-    },
-    LvoEntry {
-        offset: -156,
-        name: "_LVOModifyProp",
-    },
-    LvoEntry {
-        offset: -150,
-        name: "_LVOModifyIDCMP",
-    },
-    LvoEntry {
-        offset: -144,
-        name: "_LVOItemAddress",
-    },
-    LvoEntry {
-        offset: -138,
-        name: "_LVOInitRequester",
-    },
-    LvoEntry {
-        offset: -132,
-        name: "_LVOGetPrefs",
-    },
-    LvoEntry {
-        offset: -126,
-        name: "_LVOGetDefPrefs",
-    },
-    LvoEntry {
-        offset: -120,
-        name: "_LVOEndRequest",
-    },
-    LvoEntry {
-        offset: -114,
-        name: "_LVODrawImage",
-    },
-    LvoEntry {
-        offset: -108,
-        name: "_LVODrawBorder",
-    },
-    LvoEntry {
-        offset: -102,
-        name: "_LVODoubleClick",
-    },
-    LvoEntry {
-        offset: -96,
-        name: "_LVODisplayBeep",
-    },
-    LvoEntry {
-        offset: -90,
-        name: "_LVODisplayAlert",
-    },
-    LvoEntry {
-        offset: -84,
-        name: "_LVOCurrentTime",
-    },
-    LvoEntry {
-        offset: -78,
-        name: "_LVOCloseWorkBench",
-    },
-    LvoEntry {
-        offset: -72,
-        name: "_LVOCloseWindow",
-    },
-    LvoEntry {
-        offset: -66,
-        name: "_LVOCloseScreen",
-    },
-    LvoEntry {
-        offset: -60,
-        name: "_LVOClearPointer",
-    },
-    LvoEntry {
-        offset: -54,
-        name: "_LVOClearMenuStrip",
-    },
-    LvoEntry {
-        offset: -48,
-        name: "_LVOClearDMRequest",
-    },
-    LvoEntry {
-        offset: -42,
-        name: "_LVOAddGadget",
-    },
-    LvoEntry {
-        offset: -36,
-        name: "_LVOIntuition",
-    },
-    LvoEntry {
-        offset: -30,
-        name: "_LVOOpenIntuition",
-    },
+    entry(-840, "_LVOHideWindow"),
+    entry(-834, "_LVOShowWindow"),
+    entry(-828, "_LVOHelpControl"),
+    entry(-822, "_LVOTimedDisplayAlert"),
+    entry(-816, "_LVOSetWindowPointerA"),
+    entry(-810, "_LVODoGadgetMethodA"),
+    entry(-804, "_LVOLendMenus"),
+    entry(-798, "_LVOScrollWindowRaster"),
+    entry(-792, "_LVOScreenPosition"),
+    entry(-786, "_LVOScreenDepth"),
+    entry(-780, "_LVOChangeScreenBuffer"),
+    entry(-774, "_LVOFreeScreenBuffer"),
+    entry(-768, "_LVOAllocScreenBuffer"),
+    entry(-714, "_LVOFreeClass"),
+    entry(-708, "_LVORemoveClass"),
+    entry(-702, "_LVOResetMenuStrip"),
+    entry(-696, "_LVOFreeScreenDrawInfo"),
+    entry(-690, "_LVOGetScreenDrawInfo"),
+    entry(-684, "_LVOAddClass"),
+    entry(-678, "_LVOMakeClass"),
+    entry(-666, "_LVONextObject"),
+    entry(-660, "_LVOSetGadgetAttrsA"),
+    entry(-654, "_LVOGetAttr"),
+    entry(-648, "_LVOSetAttrsA"),
+    entry(-642, "_LVODisposeObject"),
+    entry(-636, "_LVONewObjectA"),
+    entry(-630, "_LVOEraseImage"),
+    entry(-624, "_LVOPointInImage"),
+    entry(-618, "_LVODrawImageState"),
+    entry(-612, "_LVOOpenScreenTagList"),
+    entry(-606, "_LVOOpenWindowTagList"),
+    entry(-600, "_LVOSysReqHandler"),
+    entry(-594, "_LVOBuildEasyRequestArgs"),
+    entry(-588, "_LVOEasyRequestArgs"),
+    entry(-582, "_LVOGetDefaultPubScreen"),
+    entry(-570, "_LVOGadgetMouse"),
+    entry(-564, "_LVOReleaseGIRPort"),
+    entry(-558, "_LVOObtainGIRPort"),
+    entry(-552, "_LVOPubScreenStatus"),
+    entry(-546, "_LVOSetPubScreenModes"),
+    entry(-540, "_LVOSetDefaultPubScreen"),
+    entry(-534, "_LVONextPubScreen"),
+    entry(-528, "_LVOUnlockPubScreenList"),
+    entry(-522, "_LVOLockPubScreenList"),
+    entry(-516, "_LVOUnlockPubScreen"),
+    entry(-510, "_LVOLockPubScreen"),
+    entry(-504, "_LVOZipWindow"),
+    entry(-498, "_LVOSetMouseQueue"),
+    entry(-492, "_LVOSetEditHook"),
+    entry(-486, "_LVOChangeWindowBox"),
+    entry(-480, "_LVOMoveWindowInFrontOf"),
+    entry(-474, "_LVOQueryOverscan"),
+    entry(-468, "_LVONewModifyProp"),
+    entry(-462, "_LVOActivateGadget"),
+    entry(-456, "_LVORefreshWindowFrame"),
+    entry(-450, "_LVOActivateWindow"),
+    entry(-444, "_LVORemoveGList"),
+    entry(-438, "_LVOAddGList"),
+    entry(-432, "_LVORefreshGList"),
+    entry(-426, "_LVOGetScreenData"),
+    entry(-420, "_LVOUnlockIBase"),
+    entry(-414, "_LVOLockIBase"),
+    entry(-408, "_LVOFreeRemember"),
+    entry(-402, "_LVOAlohaWorkbench"),
+    entry(-396, "_LVOAllocRemember"),
+    entry(-390, "_LVORethinkDisplay"),
+    entry(-384, "_LVORemakeDisplay"),
+    entry(-378, "_LVOMakeScreen"),
+    entry(-372, "_LVOFreeSysRequest"),
+    entry(-366, "_LVOEndRefresh"),
+    entry(-360, "_LVOBuildSysRequest"),
+    entry(-354, "_LVOBeginRefresh"),
+    entry(-348, "_LVOAutoRequest"),
+    entry(-342, "_LVOWBenchToFront"),
+    entry(-336, "_LVOWBenchToBack"),
+    entry(-330, "_LVOIntuiTextLength"),
+    entry(-324, "_LVOSetPrefs"),
+    entry(-318, "_LVOWindowLimits"),
+    entry(-312, "_LVOWindowToFront"),
+    entry(-306, "_LVOWindowToBack"),
+    entry(-300, "_LVOViewPortAddress"),
+    entry(-294, "_LVOViewAddress"),
+    entry(-288, "_LVOSizeWindow"),
+    entry(-282, "_LVOShowTitle"),
+    entry(-276, "_LVOSetWindowTitles"),
+    entry(-270, "_LVOSetPointer"),
+    entry(-264, "_LVOSetMenuStrip"),
+    entry(-258, "_LVOSetDMRequest"),
+    entry(-252, "_LVOScreenToFront"),
+    entry(-246, "_LVOScreenToBack"),
+    entry(-240, "_LVORequest"),
+    entry(-234, "_LVOReportMouse"),
+    entry(-228, "_LVORemoveGadget"),
+    entry(-222, "_LVORefreshGadgets"),
+    entry(-216, "_LVOPrintIText"),
+    entry(-210, "_LVOOpenWorkBench"),
+    entry(-204, "_LVOOpenWindow"),
+    entry(-198, "_LVOOpenScreen"),
+    entry(-192, "_LVOOnMenu"),
+    entry(-186, "_LVOOnGadget"),
+    entry(-180, "_LVOOffMenu"),
+    entry(-174, "_LVOOffGadget"),
+    entry(-168, "_LVOMoveWindow"),
+    entry(-162, "_LVOMoveScreen"),
+    entry(-156, "_LVOModifyProp"),
+    entry(-150, "_LVOModifyIDCMP"),
+    entry(-144, "_LVOItemAddress"),
+    entry(-138, "_LVOInitRequester"),
+    entry(-132, "_LVOGetPrefs"),
+    entry(-126, "_LVOGetDefPrefs"),
+    entry(-120, "_LVOEndRequest"),
+    entry(-114, "_LVODrawImage"),
+    entry(-108, "_LVODrawBorder"),
+    entry(-102, "_LVODoubleClick"),
+    entry(-96, "_LVODisplayBeep"),
+    entry(-90, "_LVODisplayAlert"),
+    entry(-84, "_LVOCurrentTime"),
+    entry(-78, "_LVOCloseWorkBench"),
+    entry(-72, "_LVOCloseWindow"),
+    entry(-66, "_LVOCloseScreen"),
+    entry(-60, "_LVOClearPointer"),
+    entry(-54, "_LVOClearMenuStrip"),
+    entry(-48, "_LVOClearDMRequest"),
+    entry(-42, "_LVOAddGadget"),
+    entry(-36, "_LVOIntuition"),
+    entry(-30, "_LVOOpenIntuition"),
 ];
 
 static GRAPHICS_ENTRIES: &[LvoEntry] = &[
-    LvoEntry {
-        offset: -1056,
-        name: "_LVOWriteChunkyPixels",
-    },
-    LvoEntry {
-        offset: -1050,
-        name: "_LVOBestModeIDA",
-    },
-    LvoEntry {
-        offset: -1044,
-        name: "_LVOGetRPAttrsA",
-    },
-    LvoEntry {
-        offset: -1038,
-        name: "_LVOSetRPAttrsA",
-    },
-    LvoEntry {
-        offset: -1032,
-        name: "_LVOFreeSpriteData",
-    },
-    LvoEntry {
-        offset: -1026,
-        name: "_LVOChangeExtSpriteA",
-    },
-    LvoEntry {
-        offset: -1020,
-        name: "_LVOAllocSpriteDataA",
-    },
-    LvoEntry {
-        offset: -1008,
-        name: "_LVOFindColor",
-    },
-    LvoEntry {
-        offset: -1002,
-        name: "_LVOScrollRasterBF",
-    },
-    LvoEntry {
-        offset: -996,
-        name: "_LVOSetRGB32CM",
-    },
-    LvoEntry {
-        offset: -990,
-        name: "_LVOSetMaxPen",
-    },
-    LvoEntry {
-        offset: -984,
-        name: "_LVOSetWriteMask",
-    },
-    LvoEntry {
-        offset: -978,
-        name: "_LVOSetOutlinePen",
-    },
-    LvoEntry {
-        offset: -972,
-        name: "_LVOFreeDBufInfo",
-    },
-    LvoEntry {
-        offset: -966,
-        name: "_LVOAllocDBufInfo",
-    },
-    LvoEntry {
-        offset: -960,
-        name: "_LVOGetBitMapAttr",
-    },
-    LvoEntry {
-        offset: -954,
-        name: "_LVOObtainPen",
-    },
-    LvoEntry {
-        offset: -948,
-        name: "_LVOReleasePen",
-    },
-    LvoEntry {
-        offset: -942,
-        name: "_LVOChangeVPBitMap",
-    },
-    LvoEntry {
-        offset: -936,
-        name: "_LVOCoerceMode",
-    },
-    LvoEntry {
-        offset: -930,
-        name: "_LVOGetExtSpriteA",
-    },
-    LvoEntry {
-        offset: -924,
-        name: "_LVOFreeBitMap",
-    },
-    LvoEntry {
-        offset: -918,
-        name: "_LVOAllocBitMap",
-    },
-    LvoEntry {
-        offset: -900,
-        name: "_LVOGetRGB32",
-    },
-    LvoEntry {
-        offset: -894,
-        name: "_LVOSetABPenDrMd",
-    },
-    LvoEntry {
-        offset: -888,
-        name: "_LVOSetChipRev",
-    },
-    LvoEntry {
-        offset: -882,
-        name: "_LVOLoadRGB32",
-    },
-    LvoEntry {
-        offset: -876,
-        name: "_LVOGetOutlinePen",
-    },
-    LvoEntry {
-        offset: -870,
-        name: "_LVOGetDrMd",
-    },
-    LvoEntry {
-        offset: -864,
-        name: "_LVOGetBPen",
-    },
-    LvoEntry {
-        offset: -858,
-        name: "_LVOGetAPen",
-    },
-    LvoEntry {
-        offset: -852,
-        name: "_LVOSetRGB32",
-    },
-    LvoEntry {
-        offset: -840,
-        name: "_LVOObtainBestPenA",
-    },
-    LvoEntry {
-        offset: -834,
-        name: "_LVOAttachPalExtra",
-    },
-    LvoEntry {
-        offset: -828,
-        name: "_LVOCalcIVG",
-    },
-    LvoEntry {
-        offset: -822,
-        name: "_LVOStripFont",
-    },
-    LvoEntry {
-        offset: -816,
-        name: "_LVOExtendFont",
-    },
-    LvoEntry {
-        offset: -810,
-        name: "_LVOEraseRect",
-    },
-    LvoEntry {
-        offset: -804,
-        name: "_LVOWeighTAMatch",
-    },
-    LvoEntry {
-        offset: -798,
-        name: "_LVOModeNotAvailable",
-    },
-    LvoEntry {
-        offset: -792,
-        name: "_LVOGetVPModeID",
-    },
-    LvoEntry {
-        offset: -786,
-        name: "_LVOWritePixelArray8",
-    },
-    LvoEntry {
-        offset: -780,
-        name: "_LVOReadPixelArray8",
-    },
-    LvoEntry {
-        offset: -774,
-        name: "_LVOWritePixelLine8",
-    },
-    LvoEntry {
-        offset: -768,
-        name: "_LVOReadPixelLine8",
-    },
-    LvoEntry {
-        offset: -762,
-        name: "_LVOFontExtent",
-    },
-    LvoEntry {
-        offset: -756,
-        name: "_LVOGetDisplayInfoData",
-    },
-    LvoEntry {
-        offset: -732,
-        name: "_LVONextDisplayInfo",
-    },
-    LvoEntry {
-        offset: -726,
-        name: "_LVOFindDisplayInfo",
-    },
-    LvoEntry {
-        offset: -720,
-        name: "_LVOCloseMonitor",
-    },
-    LvoEntry {
-        offset: -714,
-        name: "_LVOOpenMonitor",
-    },
-    LvoEntry {
-        offset: -708,
-        name: "_LVOVideoControl",
-    },
-    LvoEntry {
-        offset: -702,
-        name: "_LVOGfxLookUp",
-    },
-    LvoEntry {
-        offset: -696,
-        name: "_LVOTextFit",
-    },
-    LvoEntry {
-        offset: -690,
-        name: "_LVOTextExtent",
-    },
-    LvoEntry {
-        offset: -684,
-        name: "_LVOScalerDiv",
-    },
-    LvoEntry {
-        offset: -678,
-        name: "_LVOBitMapScale",
-    },
-    LvoEntry {
-        offset: -672,
-        name: "_LVOGfxAssociate",
-    },
-    LvoEntry {
-        offset: -666,
-        name: "_LVOGfxFree",
-    },
-    LvoEntry {
-        offset: -660,
-        name: "_LVOGfxNew",
-    },
-    LvoEntry {
-        offset: -654,
-        name: "_LVOAttemptLockLayerRom",
-    },
-    LvoEntry {
-        offset: -636,
-        name: "_LVOBltMaskBitMapRastPort",
-    },
-    LvoEntry {
-        offset: -630,
-        name: "_LVOSetRGB4CM",
-    },
-    LvoEntry {
-        offset: -624,
-        name: "_LVOAndRegionRegion",
-    },
-    LvoEntry {
-        offset: -618,
-        name: "_LVOXorRegionRegion",
-    },
-    LvoEntry {
-        offset: -612,
-        name: "_LVOOrRegionRegion",
-    },
-    LvoEntry {
-        offset: -606,
-        name: "_LVOBltBitMapRastPort",
-    },
-    LvoEntry {
-        offset: -600,
-        name: "_LVOFreeGBuffers",
-    },
-    LvoEntry {
-        offset: -594,
-        name: "_LVOUCopperListInit",
-    },
-    LvoEntry {
-        offset: -588,
-        name: "_LVOScrollVPort",
-    },
-    LvoEntry {
-        offset: -582,
-        name: "_LVOGetRGB4",
-    },
-    LvoEntry {
-        offset: -576,
-        name: "_LVOFreeColorMap",
-    },
-    LvoEntry {
-        offset: -570,
-        name: "_LVOGetColorMap",
-    },
-    LvoEntry {
-        offset: -564,
-        name: "_LVOFreeCprList",
-    },
-    LvoEntry {
-        offset: -558,
-        name: "_LVOXorRectRegion",
-    },
-    LvoEntry {
-        offset: -552,
-        name: "_LVOClipBlit",
-    },
-    LvoEntry {
-        offset: -546,
-        name: "_LVOFreeCopList",
-    },
-    LvoEntry {
-        offset: -540,
-        name: "_LVOFreeVPortCopLists",
-    },
-    LvoEntry {
-        offset: -534,
-        name: "_LVODisposeRegion",
-    },
-    LvoEntry {
-        offset: -528,
-        name: "_LVOClearRegion",
-    },
-    LvoEntry {
-        offset: -522,
-        name: "_LVOClearRectRegion",
-    },
-    LvoEntry {
-        offset: -516,
-        name: "_LVONewRegion",
-    },
-    LvoEntry {
-        offset: -510,
-        name: "_LVOOrRectRegion",
-    },
-    LvoEntry {
-        offset: -504,
-        name: "_LVOAndRectRegion",
-    },
-    LvoEntry {
-        offset: -498,
-        name: "_LVOFreeRaster",
-    },
-    LvoEntry {
-        offset: -492,
-        name: "_LVOAllocRaster",
-    },
-    LvoEntry {
-        offset: -486,
-        name: "_LVORemFont",
-    },
-    LvoEntry {
-        offset: -480,
-        name: "_LVOAddFont",
-    },
-    LvoEntry {
-        offset: -474,
-        name: "_LVOAskFont",
-    },
-    LvoEntry {
-        offset: -468,
-        name: "_LVOInitTmpRas",
-    },
-    LvoEntry {
-        offset: -462,
-        name: "_LVODisownBlitter",
-    },
-    LvoEntry {
-        offset: -456,
-        name: "_LVOOwnBlitter",
-    },
-    LvoEntry {
-        offset: -450,
-        name: "_LVOCopySBitMap",
-    },
-    LvoEntry {
-        offset: -444,
-        name: "_LVOSyncSBitMap",
-    },
-    LvoEntry {
-        offset: -438,
-        name: "_LVOUnlockLayerRom",
-    },
-    LvoEntry {
-        offset: -432,
-        name: "_LVOLockLayerRom",
-    },
-    LvoEntry {
-        offset: -426,
-        name: "_LVOMoveSprite",
-    },
-    LvoEntry {
-        offset: -420,
-        name: "_LVOChangeSprite",
-    },
-    LvoEntry {
-        offset: -414,
-        name: "_LVOFreeSprite",
-    },
-    LvoEntry {
-        offset: -408,
-        name: "_LVOGetSprite",
-    },
-    LvoEntry {
-        offset: -402,
-        name: "_LVOWaitBOVP",
-    },
-    LvoEntry {
-        offset: -396,
-        name: "_LVOScrollRaster",
-    },
-    LvoEntry {
-        offset: -390,
-        name: "_LVOInitBitMap",
-    },
-    LvoEntry {
-        offset: -384,
-        name: "_LVOVBeamPos",
-    },
-    LvoEntry {
-        offset: -378,
-        name: "_LVOCWait",
-    },
-    LvoEntry {
-        offset: -372,
-        name: "_LVOCMove",
-    },
-    LvoEntry {
-        offset: -366,
-        name: "_LVOCBump",
-    },
-    LvoEntry {
-        offset: -360,
-        name: "_LVOInitView",
-    },
-    LvoEntry {
-        offset: -354,
-        name: "_LVOSetDrMd",
-    },
-    LvoEntry {
-        offset: -348,
-        name: "_LVOSetBPen",
-    },
-    LvoEntry {
-        offset: -342,
-        name: "_LVOSetAPen",
-    },
-    LvoEntry {
-        offset: -336,
-        name: "_LVOPolyDraw",
-    },
-    LvoEntry {
-        offset: -330,
-        name: "_LVOFlood",
-    },
-    LvoEntry {
-        offset: -324,
-        name: "_LVOWritePixel",
-    },
-    LvoEntry {
-        offset: -318,
-        name: "_LVOReadPixel",
-    },
-    LvoEntry {
-        offset: -312,
-        name: "_LVOBltPattern",
-    },
-    LvoEntry {
-        offset: -306,
-        name: "_LVORectFill",
-    },
-    LvoEntry {
-        offset: -300,
-        name: "_LVOBltClear",
-    },
-    LvoEntry {
-        offset: -294,
-        name: "_LVOQBSBlit",
-    },
-    LvoEntry {
-        offset: -288,
-        name: "_LVOSetRGB4",
-    },
-    LvoEntry {
-        offset: -282,
-        name: "_LVOInitArea",
-    },
-    LvoEntry {
-        offset: -276,
-        name: "_LVOQBlit",
-    },
-    LvoEntry {
-        offset: -270,
-        name: "_LVOWaitTOF",
-    },
-    LvoEntry {
-        offset: -264,
-        name: "_LVOAreaEnd",
-    },
-    LvoEntry {
-        offset: -258,
-        name: "_LVOAreaDraw",
-    },
-    LvoEntry {
-        offset: -252,
-        name: "_LVOAreaMove",
-    },
-    LvoEntry {
-        offset: -246,
-        name: "_LVODraw",
-    },
-    LvoEntry {
-        offset: -240,
-        name: "_LVOMove",
-    },
-    LvoEntry {
-        offset: -234,
-        name: "_LVOSetRast",
-    },
-    LvoEntry {
-        offset: -228,
-        name: "_LVOWaitBlit",
-    },
-    LvoEntry {
-        offset: -222,
-        name: "_LVOLoadView",
-    },
-    LvoEntry {
-        offset: -216,
-        name: "_LVOMakeVPort",
-    },
-    LvoEntry {
-        offset: -210,
-        name: "_LVOMrgCop",
-    },
-    LvoEntry {
-        offset: -204,
-        name: "_LVOInitVPort",
-    },
-    LvoEntry {
-        offset: -198,
-        name: "_LVOInitRastPort",
-    },
-    LvoEntry {
-        offset: -192,
-        name: "_LVOLoadRGB4",
-    },
-    LvoEntry {
-        offset: -186,
-        name: "_LVOAreaEllipse",
-    },
-    LvoEntry {
-        offset: -180,
-        name: "_LVODrawEllipse",
-    },
-    LvoEntry {
-        offset: -174,
-        name: "_LVOInitGMasks",
-    },
-    LvoEntry {
-        offset: -168,
-        name: "_LVOGetGBuffers",
-    },
-    LvoEntry {
-        offset: -162,
-        name: "_LVOAnimate",
-    },
-    LvoEntry {
-        offset: -156,
-        name: "_LVOAddAnimOb",
-    },
-    LvoEntry {
-        offset: -150,
-        name: "_LVOSortGList",
-    },
-    LvoEntry {
-        offset: -144,
-        name: "_LVOSetCollision",
-    },
-    LvoEntry {
-        offset: -138,
-        name: "_LVORemVSprite",
-    },
-    LvoEntry {
-        offset: -132,
-        name: "_LVORemIBob",
-    },
-    LvoEntry {
-        offset: -126,
-        name: "_LVOInitMasks",
-    },
-    LvoEntry {
-        offset: -120,
-        name: "_LVOInitGels",
-    },
-    LvoEntry {
-        offset: -114,
-        name: "_LVODrawGList",
-    },
-    LvoEntry {
-        offset: -108,
-        name: "_LVODoCollision",
-    },
-    LvoEntry {
-        offset: -102,
-        name: "_LVOAddVSprite",
-    },
-    LvoEntry {
-        offset: -96,
-        name: "_LVOAddBob",
-    },
-    LvoEntry {
-        offset: -90,
-        name: "_LVOSetSoftStyle",
-    },
-    LvoEntry {
-        offset: -84,
-        name: "_LVOAskSoftStyle",
-    },
-    LvoEntry {
-        offset: -78,
-        name: "_LVOCloseFont",
-    },
-    LvoEntry {
-        offset: -72,
-        name: "_LVOOpenFont",
-    },
-    LvoEntry {
-        offset: -66,
-        name: "_LVOSetFont",
-    },
-    LvoEntry {
-        offset: -60,
-        name: "_LVOText",
-    },
-    LvoEntry {
-        offset: -54,
-        name: "_LVOTextLength",
-    },
-    LvoEntry {
-        offset: -48,
-        name: "_LVOClearScreen",
-    },
-    LvoEntry {
-        offset: -42,
-        name: "_LVOClearEOL",
-    },
-    LvoEntry {
-        offset: -36,
-        name: "_LVOBltTemplate",
-    },
-    LvoEntry {
-        offset: -30,
-        name: "_LVOBltBitMap",
-    },
+    entry(-1056, "_LVOWriteChunkyPixels"),
+    entry(-1050, "_LVOBestModeIDA"),
+    entry(-1044, "_LVOGetRPAttrsA"),
+    entry(-1038, "_LVOSetRPAttrsA"),
+    entry(-1032, "_LVOFreeSpriteData"),
+    entry(-1026, "_LVOChangeExtSpriteA"),
+    entry(-1020, "_LVOAllocSpriteDataA"),
+    entry(-1008, "_LVOFindColor"),
+    entry(-1002, "_LVOScrollRasterBF"),
+    entry(-996, "_LVOSetRGB32CM"),
+    entry(-990, "_LVOSetMaxPen"),
+    entry(-984, "_LVOSetWriteMask"),
+    entry(-978, "_LVOSetOutlinePen"),
+    entry(-972, "_LVOFreeDBufInfo"),
+    entry(-966, "_LVOAllocDBufInfo"),
+    entry(-960, "_LVOGetBitMapAttr"),
+    entry(-954, "_LVOObtainPen"),
+    entry(-948, "_LVOReleasePen"),
+    entry(-942, "_LVOChangeVPBitMap"),
+    entry(-936, "_LVOCoerceMode"),
+    entry(-930, "_LVOGetExtSpriteA"),
+    entry(-924, "_LVOFreeBitMap"),
+    entry(-918, "_LVOAllocBitMap"),
+    entry(-900, "_LVOGetRGB32"),
+    entry(-894, "_LVOSetABPenDrMd"),
+    entry(-888, "_LVOSetChipRev"),
+    entry(-882, "_LVOLoadRGB32"),
+    entry(-876, "_LVOGetOutlinePen"),
+    entry(-870, "_LVOGetDrMd"),
+    entry(-864, "_LVOGetBPen"),
+    entry(-858, "_LVOGetAPen"),
+    entry(-852, "_LVOSetRGB32"),
+    entry(-840, "_LVOObtainBestPenA"),
+    entry(-834, "_LVOAttachPalExtra"),
+    entry(-828, "_LVOCalcIVG"),
+    entry(-822, "_LVOStripFont"),
+    entry(-816, "_LVOExtendFont"),
+    entry(-810, "_LVOEraseRect"),
+    entry(-804, "_LVOWeighTAMatch"),
+    entry(-798, "_LVOModeNotAvailable"),
+    entry(-792, "_LVOGetVPModeID"),
+    entry(-786, "_LVOWritePixelArray8"),
+    entry(-780, "_LVOReadPixelArray8"),
+    entry(-774, "_LVOWritePixelLine8"),
+    entry(-768, "_LVOReadPixelLine8"),
+    entry(-762, "_LVOFontExtent"),
+    entry(-756, "_LVOGetDisplayInfoData"),
+    entry(-732, "_LVONextDisplayInfo"),
+    entry(-726, "_LVOFindDisplayInfo"),
+    entry(-720, "_LVOCloseMonitor"),
+    entry(-714, "_LVOOpenMonitor"),
+    entry(-708, "_LVOVideoControl"),
+    entry(-702, "_LVOGfxLookUp"),
+    entry(-696, "_LVOTextFit"),
+    entry(-690, "_LVOTextExtent"),
+    entry(-684, "_LVOScalerDiv"),
+    entry(-678, "_LVOBitMapScale"),
+    entry(-672, "_LVOGfxAssociate"),
+    entry(-666, "_LVOGfxFree"),
+    entry(-660, "_LVOGfxNew"),
+    entry(-654, "_LVOAttemptLockLayerRom"),
+    entry(-636, "_LVOBltMaskBitMapRastPort"),
+    entry(-630, "_LVOSetRGB4CM"),
+    entry(-624, "_LVOAndRegionRegion"),
+    entry(-618, "_LVOXorRegionRegion"),
+    entry(-612, "_LVOOrRegionRegion"),
+    entry(-606, "_LVOBltBitMapRastPort"),
+    entry(-600, "_LVOFreeGBuffers"),
+    entry(-594, "_LVOUCopperListInit"),
+    entry(-588, "_LVOScrollVPort"),
+    entry(-582, "_LVOGetRGB4"),
+    entry(-576, "_LVOFreeColorMap"),
+    entry(-570, "_LVOGetColorMap"),
+    entry(-564, "_LVOFreeCprList"),
+    entry(-558, "_LVOXorRectRegion"),
+    entry(-552, "_LVOClipBlit"),
+    entry(-546, "_LVOFreeCopList"),
+    entry(-540, "_LVOFreeVPortCopLists"),
+    entry(-534, "_LVODisposeRegion"),
+    entry(-528, "_LVOClearRegion"),
+    entry(-522, "_LVOClearRectRegion"),
+    entry(-516, "_LVONewRegion"),
+    entry(-510, "_LVOOrRectRegion"),
+    entry(-504, "_LVOAndRectRegion"),
+    entry(-498, "_LVOFreeRaster"),
+    entry(-492, "_LVOAllocRaster"),
+    entry(-486, "_LVORemFont"),
+    entry(-480, "_LVOAddFont"),
+    entry(-474, "_LVOAskFont"),
+    entry(-468, "_LVOInitTmpRas"),
+    entry(-462, "_LVODisownBlitter"),
+    entry(-456, "_LVOOwnBlitter"),
+    entry(-450, "_LVOCopySBitMap"),
+    entry(-444, "_LVOSyncSBitMap"),
+    entry(-438, "_LVOUnlockLayerRom"),
+    entry(-432, "_LVOLockLayerRom"),
+    entry(-426, "_LVOMoveSprite"),
+    entry(-420, "_LVOChangeSprite"),
+    entry(-414, "_LVOFreeSprite"),
+    entry(-408, "_LVOGetSprite"),
+    entry(-402, "_LVOWaitBOVP"),
+    entry(-396, "_LVOScrollRaster"),
+    entry(-390, "_LVOInitBitMap"),
+    entry(-384, "_LVOVBeamPos"),
+    entry(-378, "_LVOCWait"),
+    entry(-372, "_LVOCMove"),
+    entry(-366, "_LVOCBump"),
+    entry(-360, "_LVOInitView"),
+    entry(-354, "_LVOSetDrMd"),
+    entry(-348, "_LVOSetBPen"),
+    entry(-342, "_LVOSetAPen"),
+    entry(-336, "_LVOPolyDraw"),
+    entry(-330, "_LVOFlood"),
+    entry(-324, "_LVOWritePixel"),
+    entry(-318, "_LVOReadPixel"),
+    entry(-312, "_LVOBltPattern"),
+    entry(-306, "_LVORectFill"),
+    entry(-300, "_LVOBltClear"),
+    entry(-294, "_LVOQBSBlit"),
+    entry(-288, "_LVOSetRGB4"),
+    entry(-282, "_LVOInitArea"),
+    entry(-276, "_LVOQBlit"),
+    entry(-270, "_LVOWaitTOF"),
+    entry(-264, "_LVOAreaEnd"),
+    entry(-258, "_LVOAreaDraw"),
+    entry(-252, "_LVOAreaMove"),
+    entry(-246, "_LVODraw"),
+    entry(-240, "_LVOMove"),
+    entry(-234, "_LVOSetRast"),
+    entry(-228, "_LVOWaitBlit"),
+    entry(-222, "_LVOLoadView"),
+    entry(-216, "_LVOMakeVPort"),
+    entry(-210, "_LVOMrgCop"),
+    entry(-204, "_LVOInitVPort"),
+    entry(-198, "_LVOInitRastPort"),
+    entry(-192, "_LVOLoadRGB4"),
+    entry(-186, "_LVOAreaEllipse"),
+    entry(-180, "_LVODrawEllipse"),
+    entry(-174, "_LVOInitGMasks"),
+    entry(-168, "_LVOGetGBuffers"),
+    entry(-162, "_LVOAnimate"),
+    entry(-156, "_LVOAddAnimOb"),
+    entry(-150, "_LVOSortGList"),
+    entry(-144, "_LVOSetCollision"),
+    entry(-138, "_LVORemVSprite"),
+    entry(-132, "_LVORemIBob"),
+    entry(-126, "_LVOInitMasks"),
+    entry(-120, "_LVOInitGels"),
+    entry(-114, "_LVODrawGList"),
+    entry(-108, "_LVODoCollision"),
+    entry(-102, "_LVOAddVSprite"),
+    entry(-96, "_LVOAddBob"),
+    entry(-90, "_LVOSetSoftStyle"),
+    entry(-84, "_LVOAskSoftStyle"),
+    entry(-78, "_LVOCloseFont"),
+    entry(-72, "_LVOOpenFont"),
+    entry(-66, "_LVOSetFont"),
+    entry(-60, "_LVOText"),
+    entry(-54, "_LVOTextLength"),
+    entry(-48, "_LVOClearScreen"),
+    entry(-42, "_LVOClearEOL"),
+    entry(-36, "_LVOBltTemplate"),
+    entry(-30, "_LVOBltBitMap"),
+];
+
+static ASL_ENTRIES: &[LvoEntry] = &[
+    entry(-84, "_LVOActivateAslRequest"),
+    entry(-78, "_LVOAbortAslRequest"),
+    entry(-60, "_LVOAslRequest"),
+    entry(-54, "_LVOFreeAslRequest"),
+    entry(-48, "_LVOAllocAslRequest"),
+    entry(-42, "_LVORequestFile"),
+    entry(-36, "_LVOFreeFileRequest"),
+    entry(-30, "_LVOAllocFileRequest"),
+];
+
+static CONSOLE_DEVICE_ENTRIES: &[LvoEntry] = &[
+    entry(-48, "_LVORawKeyConvert"),
+    entry(-42, "_LVOCDInputHandler"),
+];
+
+static DATATYPES_ENTRIES: &[LvoEntry] = &[
+    entry(-300, "_LVOStartDragSelect"),
+    entry(-294, "_LVOSaveDTObjectA"),
+    entry(-288, "_LVOGetDTTriggerMethodDataFlags"),
+    entry(-282, "_LVOFreeDTMethods"),
+    entry(-276, "_LVOCopyDTTriggerMethods"),
+    entry(-270, "_LVOCopyDTMethods"),
+    entry(-264, "_LVOFindTriggerMethod"),
+    entry(-258, "_LVOFindMethod"),
+    entry(-138, "_LVOGetDTString"),
+    entry(-114, "_LVOPrintDTObjectA"),
+    entry(-108, "_LVOGetDTTriggerMethods"),
+    entry(-102, "_LVOGetDTMethods"),
+    entry(-96, "_LVORemoveDTObject"),
+    entry(-90, "_LVODoDTMethodA"),
+    entry(-84, "_LVODoAsyncLayout"),
+    entry(-78, "_LVORefreshDTObjectA"),
+    entry(-72, "_LVOAddDTObject"),
+    entry(-66, "_LVOGetDTAttrsA"),
+    entry(-60, "_LVOSetDTAttrsA"),
+    entry(-54, "_LVODisposeDTObject"),
+    entry(-48, "_LVONewDTObjectA"),
+    entry(-42, "_LVOReleaseDataType"),
+    entry(-36, "_LVOObtainDataTypeA"),
+];
+
+static DISKFONT_ENTRIES: &[LvoEntry] = &[
+    entry(-126, "_LVOObtainCharsetInfo"),
+    entry(-120, "_LVOWriteDiskFontHeaderA"),
+    entry(-114, "_LVOWriteFontContents"),
+    entry(-108, "_LVOCloseOutlineFont"),
+    entry(-102, "_LVOOpenOutlineFont"),
+    entry(-96, "_LVOEReleaseInfoA"),
+    entry(-90, "_LVOEObtainInfoA"),
+    entry(-84, "_LVOESetInfoA"),
+    entry(-78, "_LVOECloseEngine"),
+    entry(-72, "_LVOEOpenEngine"),
+    entry(-66, "_LVOSetDiskFontCtrlA"),
+    entry(-60, "_LVOGetDiskFontCtrl"),
+    entry(-54, "_LVONewScaledDiskFont"),
+    entry(-48, "_LVODisposeFontContents"),
+    entry(-42, "_LVONewFontContents"),
+    entry(-36, "_LVOAvailFonts"),
+    entry(-30, "_LVOOpenDiskFont"),
+];
+
+static EXPANSION_ENTRIES: &[LvoEntry] = &[
+    entry(-144, "_LVOWriteExpansionByte"),
+    entry(-138, "_LVOSetCurrentBinding"),
+    entry(-132, "_LVORemConfigDev"),
+    entry(-126, "_LVOReleaseConfigBinding"),
+    entry(-120, "_LVOReadExpansionRom"),
+    entry(-114, "_LVOReadExpansionByte"),
+    entry(-108, "_LVOObtainConfigBinding"),
+    entry(-102, "_LVOMakeDosNode"),
+    entry(-96, "_LVOGetCurrentBinding"),
+    entry(-90, "_LVOFreeExpansionMem"),
+    entry(-84, "_LVOFreeConfigDev"),
+    entry(-78, "_LVOFreeBoardMem"),
+    entry(-72, "_LVOFindConfigDev"),
+    entry(-66, "_LVOConfigChain"),
+    entry(-60, "_LVOConfigBoard"),
+    entry(-54, "_LVOAllocExpansionMem"),
+    entry(-48, "_LVOAllocConfigDev"),
+    entry(-42, "_LVOAllocBoardMem"),
+    entry(-36, "_LVOAddBootNode"),
+    entry(-30, "_LVOAddConfigDev"),
+];
+
+static GADTOOLS_ENTRIES: &[LvoEntry] = &[
+    entry(-174, "_LVOGT_GetGadgetAttrsA"),
+    entry(-144, "_LVOScaleGadgetRectA"),
+    entry(-138, "_LVOSetDesignFontA"),
+    entry(-132, "_LVOFreeVisualInfo"),
+    entry(-126, "_LVOGetVisualInfoA"),
+    entry(-120, "_LVODrawBevelBoxA"),
+    entry(-114, "_LVOCreateContext"),
+    entry(-108, "_LVOGT_PostFilterIMsg"),
+    entry(-102, "_LVOGT_FilterIMsg"),
+    entry(-96, "_LVOGT_EndRefresh"),
+    entry(-90, "_LVOGT_BeginRefresh"),
+    entry(-84, "_LVOGT_RefreshWindow"),
+    entry(-78, "_LVOGT_ReplyIMsg"),
+    entry(-72, "_LVOGT_GetIMsg"),
+    entry(-66, "_LVOLayoutMenusA"),
+    entry(-60, "_LVOLayoutMenuItemsA"),
+    entry(-54, "_LVOFreeMenus"),
+    entry(-48, "_LVOCreateMenusA"),
+    entry(-42, "_LVOGT_SetGadgetAttrsA"),
+    entry(-36, "_LVOFreeGadgets"),
+    entry(-30, "_LVOCreateGadgetA"),
+];
+
+static ICON_ENTRIES: &[LvoEntry] = &[
+    entry(-204, "_LVOBumpRevisionLength"),
+    entry(-198, "_LVOChangeToSelectedIconColor"),
+    entry(-192, "_LVOLayoutIconA"),
+    entry(-186, "_LVOPutIconTagList"),
+    entry(-180, "_LVOGetIconTagList"),
+    entry(-174, "_LVONewDiskObject"),
+    entry(-168, "_LVOGetIconRectangleA"),
+    entry(-162, "_LVODrawIconStateA"),
+    entry(-156, "_LVOIconControlA"),
+    entry(-150, "_LVODupDiskObjectA"),
+    entry(-144, "_LVOFreeFree"),
+    entry(-138, "_LVODeleteDiskObject"),
+    entry(-132, "_LVOGetDiskObjectNew"),
+    entry(-126, "_LVOPutDefDiskObject"),
+    entry(-120, "_LVOGetDefDiskObject"),
+    entry(-114, "_LVOFreeAlloc"),
+    entry(-108, "_LVOBumpRevision"),
+    entry(-102, "_LVOMatchToolValue"),
+    entry(-96, "_LVOFindToolType"),
+    entry(-90, "_LVOFreeDiskObject"),
+    entry(-84, "_LVOPutDiskObject"),
+    entry(-78, "_LVOGetDiskObject"),
+    entry(-72, "_LVOAddFreeList"),
+    entry(-54, "_LVOFreeFreeList"),
+];
+
+static IFFPARSE_ENTRIES: &[LvoEntry] = &[
+    entry(-270, "_LVOIDtoStr"),
+    entry(-264, "_LVOGoodType"),
+    entry(-258, "_LVOGoodID"),
+    entry(-252, "_LVOCloseClipboard"),
+    entry(-246, "_LVOOpenClipboard"),
+    entry(-240, "_LVOInitIFFasClip"),
+    entry(-234, "_LVOInitIFFasDOS"),
+    entry(-228, "_LVOInitIFF"),
+    entry(-222, "_LVOStoreItemInContext"),
+    entry(-216, "_LVOStoreLocalItem"),
+    entry(-210, "_LVOFindLocalItem"),
+    entry(-204, "_LVOFreeLocalItem"),
+    entry(-198, "_LVOSetLocalItemPurge"),
+    entry(-192, "_LVOLocalItemData"),
+    entry(-186, "_LVOAllocLocalItem"),
+    entry(-180, "_LVOParentChunk"),
+    entry(-174, "_LVOCurrentChunk"),
+    entry(-168, "_LVOFindPropContext"),
+    entry(-162, "_LVOFindCollection"),
+    entry(-156, "_LVOFindProp"),
+    entry(-150, "_LVOStopOnExit"),
+    entry(-144, "_LVOCollectionChunks"),
+    entry(-138, "_LVOCollectionChunk"),
+    entry(-132, "_LVOStopChunks"),
+    entry(-126, "_LVOStopChunk"),
+    entry(-120, "_LVOPropChunks"),
+    entry(-114, "_LVOPropChunk"),
+    entry(-108, "_LVOExitHandler"),
+    entry(-102, "_LVOEntryHandler"),
+    entry(-90, "_LVOPopChunk"),
+    entry(-84, "_LVOPushChunk"),
+    entry(-78, "_LVOWriteChunkRecords"),
+    entry(-72, "_LVOReadChunkRecords"),
+    entry(-66, "_LVOWriteChunkBytes"),
+    entry(-60, "_LVOReadChunkBytes"),
+    entry(-54, "_LVOFreeIFF"),
+    entry(-48, "_LVOCloseIFF"),
+    entry(-42, "_LVOParseIFF"),
+    entry(-36, "_LVOOpenIFF"),
+    entry(-30, "_LVOAllocIFF"),
+];
+
+static INPUT_DEVICE_ENTRIES: &[LvoEntry] = &[entry(-42, "_LVOPeekQualifier")];
+
+static KEYMAP_ENTRIES: &[LvoEntry] = &[
+    entry(-48, "_LVOMapANSI"),
+    entry(-42, "_LVOMapRawKey"),
+    entry(-36, "_LVOAskKeyMapDefault"),
+    entry(-30, "_LVOSetKeyMapDefault"),
+];
+
+static LAYERS_ENTRIES: &[LvoEntry] = &[
+    entry(-240, "_LVOSetLayerInfoBounds"),
+    entry(-234, "_LVOShowLayer"),
+    entry(-228, "_LVOHideLayer"),
+    entry(-222, "_LVOLayerOccluded"),
+    entry(-216, "_LVODoHookClipRects"),
+    entry(-210, "_LVOSortLayerCR"),
+    entry(-204, "_LVOInstallLayerInfoHook"),
+    entry(-198, "_LVOInstallLayerHook"),
+    entry(-192, "_LVOCreateBehindHookLayer"),
+    entry(-186, "_LVOCreateUpfrontHookLayer"),
+    entry(-180, "_LVOMoveSizeLayer"),
+    entry(-174, "_LVOInstallClipRegion"),
+    entry(-168, "_LVOMoveLayerInFrontOf"),
+    entry(-162, "_LVOThinLayerInfo"),
+    entry(-156, "_LVOFattenLayerInfo"),
+    entry(-150, "_LVODisposeLayerInfo"),
+    entry(-144, "_LVONewLayerInfo"),
+    entry(-138, "_LVOUnlockLayerInfo"),
+    entry(-132, "_LVOWhichLayer"),
+    entry(-126, "_LVOSwapBitsRastPortClipRect"),
+    entry(-120, "_LVOLockLayerInfo"),
+    entry(-114, "_LVOUnlockLayers"),
+    entry(-108, "_LVOLockLayers"),
+    entry(-102, "_LVOUnlockLayer"),
+    entry(-96, "_LVOLockLayer"),
+    entry(-90, "_LVODeleteLayer"),
+    entry(-84, "_LVOEndUpdate"),
+    entry(-78, "_LVOBeginUpdate"),
+    entry(-72, "_LVOScrollLayer"),
+    entry(-66, "_LVOSizeLayer"),
+    entry(-60, "_LVOMoveLayer"),
+    entry(-54, "_LVOBehindLayer"),
+    entry(-48, "_LVOUpfrontLayer"),
+    entry(-42, "_LVOCreateBehindLayer"),
+    entry(-36, "_LVOCreateUpfrontLayer"),
+    entry(-30, "_LVOInitLayers"),
+];
+
+static LOCALE_ENTRIES: &[LvoEntry] = &[
+    entry(-180, "_LVOStrnCmp"),
+    entry(-174, "_LVOStrConvert"),
+    entry(-162, "_LVOParseDate"),
+    entry(-156, "_LVOOpenLocale"),
+    entry(-150, "_LVOOpenCatalogA"),
+    entry(-144, "_LVOIsXDigit"),
+    entry(-138, "_LVOIsUpper"),
+    entry(-132, "_LVOIsSpace"),
+    entry(-126, "_LVOIsPunct"),
+    entry(-120, "_LVOIsPrint"),
+    entry(-114, "_LVOIsLower"),
+    entry(-108, "_LVOIsGraph"),
+    entry(-102, "_LVOIsDigit"),
+    entry(-96, "_LVOIsCntrl"),
+    entry(-90, "_LVOIsAlpha"),
+    entry(-84, "_LVOIsAlNum"),
+    entry(-78, "_LVOGetLocaleStr"),
+    entry(-72, "_LVOGetCatalogStr"),
+    entry(-66, "_LVOFormatString"),
+    entry(-60, "_LVOFormatDate"),
+    entry(-54, "_LVOConvToUpper"),
+    entry(-48, "_LVOConvToLower"),
+    entry(-42, "_LVOCloseLocale"),
+    entry(-36, "_LVOCloseCatalog"),
+];
+
+static MATHFFP_ENTRIES: &[LvoEntry] = &[
+    entry(-96, "_LVOSPCeil"),
+    entry(-90, "_LVOSPFloor"),
+    entry(-84, "_LVOSPDiv"),
+    entry(-78, "_LVOSPMul"),
+    entry(-72, "_LVOSPSub"),
+    entry(-66, "_LVOSPAdd"),
+    entry(-60, "_LVOSPNeg"),
+    entry(-54, "_LVOSPAbs"),
+    entry(-48, "_LVOSPTst"),
+    entry(-42, "_LVOSPCmp"),
+    entry(-36, "_LVOSPFlt"),
+    entry(-30, "_LVOSPFix"),
+];
+
+static MATHIEEEDOUBBAS_ENTRIES: &[LvoEntry] = &[
+    entry(-96, "_LVOIEEEDPCeil"),
+    entry(-90, "_LVOIEEEDPFloor"),
+    entry(-84, "_LVOIEEEDPDiv"),
+    entry(-78, "_LVOIEEEDPMul"),
+    entry(-72, "_LVOIEEEDPSub"),
+    entry(-66, "_LVOIEEEDPAdd"),
+    entry(-60, "_LVOIEEEDPNeg"),
+    entry(-54, "_LVOIEEEDPAbs"),
+    entry(-48, "_LVOIEEEDPTst"),
+    entry(-42, "_LVOIEEEDPCmp"),
+    entry(-36, "_LVOIEEEDPFlt"),
+    entry(-30, "_LVOIEEEDPFix"),
+];
+
+static MATHIEEEDOUBTRANS_ENTRIES: &[LvoEntry] = &[
+    entry(-126, "_LVOIEEEDPLog10"),
+    entry(-120, "_LVOIEEEDPAcos"),
+    entry(-114, "_LVOIEEEDPAsin"),
+    entry(-108, "_LVOIEEEDPFieee"),
+    entry(-102, "_LVOIEEEDPTieee"),
+    entry(-96, "_LVOIEEEDPSqrt"),
+    entry(-90, "_LVOIEEEDPPow"),
+    entry(-84, "_LVOIEEEDPLog"),
+    entry(-78, "_LVOIEEEDPExp"),
+    entry(-72, "_LVOIEEEDPTanh"),
+    entry(-66, "_LVOIEEEDPCosh"),
+    entry(-60, "_LVOIEEEDPSinh"),
+    entry(-54, "_LVOIEEEDPSincos"),
+    entry(-48, "_LVOIEEEDPTan"),
+    entry(-42, "_LVOIEEEDPCos"),
+    entry(-36, "_LVOIEEEDPSin"),
+    entry(-30, "_LVOIEEEDPAtan"),
+];
+
+static MATHIEEESINGBAS_ENTRIES: &[LvoEntry] = &[
+    entry(-96, "_LVOIEEESPCeil"),
+    entry(-90, "_LVOIEEESPFloor"),
+    entry(-84, "_LVOIEEESPDiv"),
+    entry(-78, "_LVOIEEESPMul"),
+    entry(-72, "_LVOIEEESPSub"),
+    entry(-66, "_LVOIEEESPAdd"),
+    entry(-60, "_LVOIEEESPNeg"),
+    entry(-54, "_LVOIEEESPAbs"),
+    entry(-48, "_LVOIEEESPTst"),
+    entry(-42, "_LVOIEEESPCmp"),
+    entry(-36, "_LVOIEEESPFlt"),
+    entry(-30, "_LVOIEEESPFix"),
+];
+
+static MATHIEEESINGTRANS_ENTRIES: &[LvoEntry] = &[
+    entry(-126, "_LVOIEEESPLog10"),
+    entry(-120, "_LVOIEEESPAcos"),
+    entry(-114, "_LVOIEEESPAsin"),
+    entry(-108, "_LVOIEEESPFieee"),
+    entry(-102, "_LVOIEEESPTieee"),
+    entry(-96, "_LVOIEEESPSqrt"),
+    entry(-90, "_LVOIEEESPPow"),
+    entry(-84, "_LVOIEEESPLog"),
+    entry(-78, "_LVOIEEESPExp"),
+    entry(-72, "_LVOIEEESPTanh"),
+    entry(-66, "_LVOIEEESPCosh"),
+    entry(-60, "_LVOIEEESPSinh"),
+    entry(-54, "_LVOIEEESPSincos"),
+    entry(-48, "_LVOIEEESPTan"),
+    entry(-42, "_LVOIEEESPCos"),
+    entry(-36, "_LVOIEEESPSin"),
+    entry(-30, "_LVOIEEESPAtan"),
+];
+
+static MATHTRANS_ENTRIES: &[LvoEntry] = &[
+    entry(-126, "_LVOSPLog10"),
+    entry(-120, "_LVOSPAcos"),
+    entry(-114, "_LVOSPAsin"),
+    entry(-108, "_LVOSPFieee"),
+    entry(-102, "_LVOSPTieee"),
+    entry(-96, "_LVOSPSqrt"),
+    entry(-90, "_LVOSPPow"),
+    entry(-84, "_LVOSPLog"),
+    entry(-78, "_LVOSPExp"),
+    entry(-72, "_LVOSPTanh"),
+    entry(-66, "_LVOSPCosh"),
+    entry(-60, "_LVOSPSinh"),
+    entry(-54, "_LVOSPSincos"),
+    entry(-48, "_LVOSPTan"),
+    entry(-42, "_LVOSPCos"),
+    entry(-36, "_LVOSPSin"),
+    entry(-30, "_LVOSPAtan"),
+];
+
+static TIMER_DEVICE_ENTRIES: &[LvoEntry] = &[
+    entry(-66, "_LVOGetSysTime"),
+    entry(-60, "_LVOReadEClock"),
+    entry(-54, "_LVOCmpTime"),
+    entry(-48, "_LVOSubTime"),
+    entry(-42, "_LVOAddTime"),
+];
+
+static UTILITY_ENTRIES: &[LvoEntry] = &[
+    entry(-456, "_LVOUDivMod64"),
+    entry(-450, "_LVOSDivMod64"),
+    entry(-444, "_LVOStrncat"),
+    entry(-438, "_LVOStrncpy"),
+    entry(-312, "_LVOVSNPrintf"),
+    entry(-270, "_LVOGetUniqueID"),
+    entry(-264, "_LVORemNamedObject"),
+    entry(-258, "_LVOReleaseNamedObject"),
+    entry(-252, "_LVONamedObjectName"),
+    entry(-246, "_LVOFreeNamedObject"),
+    entry(-240, "_LVOFindNamedObject"),
+    entry(-234, "_LVOAttemptRemNamedObject"),
+    entry(-228, "_LVOAllocNamedObjectA"),
+    entry(-222, "_LVOAddNamedObject"),
+    entry(-216, "_LVOUnpackStructureTags"),
+    entry(-210, "_LVOPackStructureTags"),
+    entry(-204, "_LVOUMult64"),
+    entry(-198, "_LVOSMult64"),
+    entry(-186, "_LVOApplyTagChanges"),
+    entry(-180, "_LVOToLower"),
+    entry(-174, "_LVOToUpper"),
+    entry(-168, "_LVOStrnicmp"),
+    entry(-162, "_LVOStricmp"),
+    entry(-156, "_LVOUDivMod32"),
+    entry(-150, "_LVOSDivMod32"),
+    entry(-144, "_LVOUMult32"),
+    entry(-138, "_LVOSMult32"),
+    entry(-132, "_LVOCheckDate"),
+    entry(-126, "_LVODate2Amiga"),
+    entry(-120, "_LVOAmiga2Date"),
+    entry(-102, "_LVOCallHookPkt"),
+    entry(-96, "_LVOFilterTagItems"),
+    entry(-90, "_LVOTagInArray"),
+    entry(-84, "_LVORefreshTagItemClones"),
+    entry(-78, "_LVOFreeTagItems"),
+    entry(-72, "_LVOCloneTagItems"),
+    entry(-66, "_LVOAllocateTagItems"),
+    entry(-60, "_LVOMapTags"),
+    entry(-54, "_LVOFilterTagChanges"),
+    entry(-48, "_LVONextTagItem"),
+    entry(-42, "_LVOPackBoolTags"),
+    entry(-36, "_LVOGetTagData"),
+    entry(-30, "_LVOFindTagItem"),
+];
+
+static WORKBENCH_ENTRIES: &[LvoEntry] = &[
+    entry(-138, "_LVOWhichWorkbenchObjectA"),
+    entry(-132, "_LVOMakeWorkbenchObjectVisibleA"),
+    entry(-126, "_LVOChangeWorkbenchSelectionA"),
+    entry(-120, "_LVORemoveAppWindowDropZone"),
+    entry(-114, "_LVOAddAppWindowDropZoneA"),
+    entry(-108, "_LVOWorkbenchControlA"),
+    entry(-102, "_LVOCloseWorkbenchObjectA"),
+    entry(-96, "_LVOOpenWorkbenchObjectA"),
+    entry(-90, "_LVOWBInfo"),
+    entry(-78, "_LVORemoveAppMenuItem"),
+    entry(-72, "_LVOAddAppMenuItemA"),
+    entry(-66, "_LVORemoveAppIcon"),
+    entry(-60, "_LVOAddAppIconA"),
+    entry(-54, "_LVORemoveAppWindow"),
+    entry(-48, "_LVOAddAppWindowA"),
+    entry(-30, "_LVOUpdateWorkbench"),
+];
+
+static CIA_ENTRIES: &[LvoEntry] = &[
+    entry(-24, "_LVOSetICR"),
+    entry(-18, "_LVOAbleICR"),
+    entry(-12, "_LVORemICRVector"),
+    entry(-6, "_LVOAddICRVector"),
+];
+
+/// Vectors that every library has.
+static LIBRARY_ENTRIES: &[LvoEntry] = &[
+    entry(-18, "_LVOExpunge"),
+    entry(-12, "_LVOClose"),
+    entry(-6, "_LVOOpen"),
+];
+
+/// Vectors that every device has.
+static DEVICE_ENTRIES: &[LvoEntry] = &[
+    entry(-36, "_LVOAbortIO"),
+    entry(-30, "_LVOBeginIO"),
+    entry(-18, "_LVOExpunge"),
+    entry(-12, "_LVOClose"),
+    entry(-6, "_LVOOpen"),
 ];
 
 static ALL_LIBRARIES: &[Library] = &[
-    Library {
-        name: "exec",
-        entries: EXEC_ENTRIES,
-    },
-    Library {
-        name: "dos",
-        entries: DOS_ENTRIES,
-    },
-    Library {
-        name: "intuition",
-        entries: INTUITION_ENTRIES,
-    },
-    Library {
-        name: "graphics",
-        entries: GRAPHICS_ENTRIES,
-    },
+    library("exec", EXEC_ENTRIES),
+    library("dos", DOS_ENTRIES),
+    library("intuition", INTUITION_ENTRIES),
+    library("graphics", GRAPHICS_ENTRIES),
+    library("asl", ASL_ENTRIES),
+    library("console.device", CONSOLE_DEVICE_ENTRIES),
+    library("datatypes", DATATYPES_ENTRIES),
+    library("diskfont", DISKFONT_ENTRIES),
+    library("expansion", EXPANSION_ENTRIES),
+    library("gadtools", GADTOOLS_ENTRIES),
+    library("icon", ICON_ENTRIES),
+    library("iffparse", IFFPARSE_ENTRIES),
+    library("input.device", INPUT_DEVICE_ENTRIES),
+    library("keymap", KEYMAP_ENTRIES),
+    library("layers", LAYERS_ENTRIES),
+    library("locale", LOCALE_ENTRIES),
+    library("mathffp", MATHFFP_ENTRIES),
+    library("mathieeedoubbas", MATHIEEEDOUBBAS_ENTRIES),
+    library("mathieeedoubtrans", MATHIEEEDOUBTRANS_ENTRIES),
+    library("mathieeesingbas", MATHIEEESINGBAS_ENTRIES),
+    library("mathieeesingtrans", MATHIEEESINGTRANS_ENTRIES),
+    library("mathtrans", MATHTRANS_ENTRIES),
+    library("timer.device", TIMER_DEVICE_ENTRIES),
+    library("utility", UTILITY_ENTRIES),
+    library("workbench", WORKBENCH_ENTRIES),
+    library("ciaa.resource", CIA_ENTRIES),
+    library("ciab.resource", CIA_ENTRIES),
 ];
 
 /// Look up an LVO name by library name and offset.
 ///
-/// Uses binary search since entries are sorted by offset.
+/// The name of a library leaves out `.library`, but that of a device or
+/// resource is complete, such as `timer.device`. The vectors that every
+/// library or device has are known even if the rest are not.
 pub fn lookup_lvo(library_name: &str, offset: i16) -> Option<&'static str> {
-    let lib = ALL_LIBRARIES.iter().find(|l| l.name == library_name)?;
-    lib.entries
-        .binary_search_by(|e| e.offset.cmp(&offset))
-        .ok()
-        .map(|idx| lib.entries[idx].name)
+    let find = |entries: &'static [LvoEntry]| {
+        let at = entries.binary_search_by_key(&offset, |entry| entry.offset);
+        Some(entries[at.ok()?].name)
+    };
+    let library = ALL_LIBRARIES.iter().find(|l| l.name == library_name);
+    library.and_then(|l| find(l.entries)).or_else(|| {
+        if library_name.ends_with(".resource") {
+            None
+        } else if library_name.ends_with(".device") {
+            find(DEVICE_ENTRIES)
+        } else {
+            find(LIBRARY_ENTRIES)
+        }
+    })
 }
 
 /// Returns all built-in library definitions.
@@ -2431,6 +1190,30 @@ mod tests {
             ("graphics", -306, "RectFill"),
             ("graphics", -456, "OwnBlitter"),
             ("graphics", -918, "AllocBitMap"),
+            ("gadtools", -30, "CreateGadgetA"),
+            ("gadtools", -48, "CreateMenusA"),
+            ("gadtools", -72, "GT_GetIMsg"),
+            ("gadtools", -126, "GetVisualInfoA"),
+            ("utility", -30, "FindTagItem"),
+            ("utility", -36, "GetTagData"),
+            ("layers", -96, "LockLayer"),
+            ("icon", -78, "GetDiskObject"),
+            ("icon", -90, "FreeDiskObject"),
+            ("icon", -96, "FindToolType"),
+            ("workbench", -48, "AddAppWindowA"),
+            ("asl", -48, "AllocAslRequest"),
+            ("asl", -60, "AslRequest"),
+            ("diskfont", -30, "OpenDiskFont"),
+            ("expansion", -72, "FindConfigDev"),
+            ("iffparse", -30, "AllocIFF"),
+            ("mathffp", -30, "SPFix"),
+            ("timer.device", -42, "AddTime"),
+            ("timer.device", -60, "ReadEClock"),
+            ("timer.device", -30, "BeginIO"),
+            ("trackdisk.device", -36, "AbortIO"),
+            ("console.device", -48, "RawKeyConvert"),
+            ("ciab.resource", -6, "AddICRVector"),
+            ("unknown", -12, "Close"),
         ];
         for &(library, offset, name) in known {
             assert_eq!(
@@ -2444,8 +1227,14 @@ mod tests {
     #[test]
     fn offsets_are_whole_vectors() {
         for lib in all_libraries() {
+            // Resources lack the vectors that libraries and devices share
+            let first = if lib.name.ends_with(".resource") {
+                -6
+            } else {
+                -30
+            };
             for entry in lib.entries {
-                assert!(entry.offset <= -30 && entry.offset % 6 == 0, "{entry:?}");
+                assert!(entry.offset <= first && entry.offset % 6 == 0, "{entry:?}");
             }
         }
     }
@@ -2479,8 +1268,10 @@ mod tests {
     }
 
     #[test]
-    fn all_libraries_has_four() {
-        assert_eq!(all_libraries().len(), 4);
+    fn library_names_are_unique() {
+        let names: std::collections::BTreeSet<_> = all_libraries().iter().map(|l| l.name).collect();
+        assert_eq!(names.len(), all_libraries().len());
+        assert!(names.contains("exec") && names.contains("timer.device"));
     }
 
     #[test]

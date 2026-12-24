@@ -27,6 +27,17 @@ pub(crate) struct Reference {
     pub relocated: bool,
 }
 
+impl Reference {
+    /// A location that the program works out for itself.
+    pub fn local(location: HunkAddress) -> Self {
+        Reference {
+            hunk: location.hunk,
+            offset: location.offset.into(),
+            relocated: false,
+        }
+    }
+}
+
 /// A longword that the loader adds a hunk's address to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Site {
@@ -89,6 +100,12 @@ impl Relocations {
         self.sites.range(offset + 1..).next().map(|(&site, _)| site)
     }
 
+    /// Whether any of the `len` bytes at `offset` is relocated.
+    pub fn overlap(&self, offset: u32, len: u32) -> bool {
+        let first = offset.saturating_sub(3);
+        self.sites.range(first..offset + len).next().is_some()
+    }
+
     /// Whether any part of an instruction is relocated.
     pub fn touch(&self, inst: &Instruction) -> bool {
         self.sites_in(inst).next().is_some()
@@ -109,6 +126,23 @@ impl Relocations {
         let end = inst.address + u32::from(inst.size_bytes);
         self.sites.range(inst.address..end).map(|(&site, _)| site)
     }
+}
+
+/// The big-endian longword at `offset`. Memory that is not stored is zero.
+pub(crate) fn read_long(data: &[u8], offset: u32) -> u32 {
+    let at = offset as usize;
+    let byte = |i| data.get(at + i).copied().unwrap_or(0);
+    u32::from_be_bytes([byte(0), byte(1), byte(2), byte(3)])
+}
+
+/// What the longword at `offset` points to, if it is relocated.
+pub(crate) fn read_pointer(
+    data: &[u8],
+    offset: u32,
+    relocations: &Relocations,
+) -> Option<Reference> {
+    let site = relocations.get(offset)?;
+    Some(site.target(read_long(data, offset)))
 }
 
 /// What part of operand `index` of an instruction in hunk `hunk` refers to.

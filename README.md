@@ -41,14 +41,19 @@ dis68k/
           instruction.rs        # Instruction, Operand, Mnemonic, Size, Condition
           addressing.rs         # EffectiveAddress (14 addressing modes)
           decode.rs             # decode_instruction() — two-level dispatch decoder
+          registers.rs          # Which registers an instruction changes
           variants.rs           # CpuVariant enum (68000–68060)
+        analysis/               # What a program does
+          flow.rs               # Finds code by following control flow
+          strings.rs            # Finds and quotes text
+          values.rs             # Tracks registers, to name calls and operands
         output/                 # Disassembly output formatting
           formatter.rs          # Instruction → Motorola syntax text
           layout.rs             # Divides each hunk into lines
           listing.rs            # Full listing generator (walks hunks, formats output)
         symbols/                # Name resolution
           amiga.rs              # LVO tables
-          exec_base.rs          # Tracks when A6 is known to hold ExecBase
+          hardware.rs           # Hardware registers and fields of library bases
           labels.rs             # Names for every location referred to
           references.rs         # Finds what operands and pointers refer to
           resolver.rs           # SymbolResolver trait and implementations
@@ -112,24 +117,20 @@ Output (from `tests/fixtures/test_startup.exe`):
     4
     5  ; ──── SECTION hunk_0, CODE (hunk 0, 40 bytes, mem=ANY) ────
     6
-    7  00000000  2C780004              movea.l  ($0004).w,a6
-    8  00000004  43FA0016              lea.l    (loc_001C,pc),a1
-    9  00000008  7000                  moveq    #0,d0
-   10  0000000A  4EAEFDD8              jsr      (-552,a6)  ; _LVOOpenLibrary
-   11  0000000E  2640                  movea.l  d0,a3
-   12  00000010  4A80                  tst.l    d0
-   13  00000012  67000004              beq      loc_0018
-   14  00000016  4E75                  rts
-   15  loc_0018:
-   16  00000018  70FF                  moveq    #-1,d0
-   17  0000001A  4E75                  rts
-   18  loc_001C:
-   19  0000001C  646F                  bcc      $0000008D
-   20  0000001E  732E                  dc.w     $732E
-   21  00000020  6C69                  bge      $0000008B
-   22  00000022  6272                  bhi      $00000096
-   23  00000024  6172                  bsr      $00000098
-   24  00000026  7900                  dc.w     $7900
+    7  ; Program entry
+    8  00000000  2C780004              movea.l  ($0004).w,a6
+    9  00000004  43FA0016              lea.l    (loc_001C,pc),a1
+   10  00000008  7000                  moveq    #0,d0
+   11  0000000A  4EAEFDD8              jsr      (-552,a6)  ; _LVOOpenLibrary
+   12  0000000E  2640                  movea.l  d0,a3
+   13  00000010  4A80                  tst.l    d0
+   14  00000012  67000004              beq      loc_0018
+   15  00000016  4E75                  rts
+   16  loc_0018:
+   17  00000018  70FF                  moveq    #-1,d0
+   18  0000001A  4E75                  rts
+   19  loc_001C:
+   20  0000001C                        dc.b     "dos.library",0
 ```
 
 Inspect hunk structure without disassembly:
@@ -198,10 +199,11 @@ See [docs/TASKS.md](docs/TASKS.md) for the detailed plan and known gaps.
 
 ## Architecture
 
-The library separates concerns into four independent modules:
+The library separates concerns into five modules:
 
 - **hunk** — Binary format parsing. Knows nothing about 68k instructions.
 - **m68k** — Instruction decoding. Knows nothing about Amiga file formats.
+- **analysis** — Works out which bytes are code, where jump tables lead, and which library each call goes to.
 - **output** — Text formatting. Converts structured data to display strings.
 - **symbols** — Name resolution. Maps addresses/offsets to human-readable names.
 
@@ -213,7 +215,7 @@ Detailed technical references are in `docs/research/`:
 
 - **amiga-hunk-format.md** — Complete hunk file format specification with all type IDs, relocation structures, symbol table encoding, overlay hunks, and memory flags
 - **m68k-instruction-set.md** — 68k instruction encoding reference covering opcode grouping (bits 15-12), all 14 EA modes, extension word formats, condition codes, register set, and CPU variant differences (68000-68060)
-- **amiga-system-symbols.md** — Amiga OS Library Vector Offset (LVO) tables for exec, dos, intuition and graphics.library
+- **amiga-system-symbols.md** — Amiga OS Library Vector Offset (LVO) tables for exec, dos, intuition and graphics.library. The built-in tables also cover gadtools, utility, layers, icon, workbench, asl, diskfont, expansion, iffparse and others
 
 ## References
 
