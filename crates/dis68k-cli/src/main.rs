@@ -65,7 +65,7 @@ fn main() {
         return;
     }
 
-    let cpu = dis68k::CpuVariant::from_str(&cli.cpu).unwrap_or_else(|| {
+    let cpu = dis68k::CpuVariant::from_name(&cli.cpu).unwrap_or_else(|| {
         eprintln!(
             "Unknown CPU variant '{}'. Use: 68000, 68010, 68020, 68030, 68040, 68060",
             cli.cpu
@@ -92,11 +92,7 @@ fn main() {
         None
     };
 
-    let listing = dis68k::generate_listing(
-        &hunk_file,
-        &options,
-        resolver.as_deref(),
-    );
+    let listing = dis68k::generate_listing(&hunk_file, &options, resolver.as_deref());
 
     // Write output
     let output_text: String = listing.iter().map(|l| format!("{}\n", l.text)).collect();

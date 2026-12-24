@@ -1,14 +1,14 @@
-/// Tests for 68020+ extended addressing modes:
-/// - Scaled indexing (x1, x2, x4, x8)
-/// - Base displacement (word and long)
-/// - Memory indirect pre/post-indexed
-/// - Base register suppress
-/// - Index suppress
+//! Tests for 68020+ extended addressing modes:
+//! - Scaled indexing (x1, x2, x4, x8)
+//! - Base displacement (word and long)
+//! - Memory indirect pre/post-indexed
+//! - Base register suppress
+//! - Index suppress
 
-use dis68k::m68k::decode::decode_instruction;
-use dis68k::m68k::variants::CpuVariant;
-use dis68k::m68k::instruction::{Instruction, Mnemonic, Operand};
 use dis68k::m68k::addressing::EffectiveAddress;
+use dis68k::m68k::decode::decode_instruction;
+use dis68k::m68k::instruction::{Instruction, Mnemonic, Operand};
+use dis68k::m68k::variants::CpuVariant;
 use dis68k::output::formatter::{format_instruction, FormatOptions};
 
 fn decode_68020(bytes: &[u8]) -> Instruction {
@@ -31,8 +31,8 @@ fn test_scaled_index_x2() {
     //   Bits 2-0: 000 (no memory indirect)
     // = 0000_1011_0001_0000 = 0x0B10
     let bytes = [
-        0x43, 0xF0,  // LEA (xxx,A0,xxx),A1
-        0x0B, 0x10,  // Full extension: D0.l*2, null BD, no indirect
+        0x43, 0xF0, // LEA (xxx,A0,xxx),A1
+        0x0B, 0x10, // Full extension: D0.l*2, null BD, no indirect
     ];
     let inst = decode_68020(&bytes);
 
@@ -43,7 +43,11 @@ fn test_scaled_index_x2() {
     // Verify it's a base displacement EA
     match &inst.operands[0] {
         Operand::Ea(EffectiveAddress::AddressBaseDisplacement {
-            reg, base_disp, index_reg, index_size, scale
+            reg,
+            base_disp,
+            index_reg,
+            index_size,
+            scale,
         }) => {
             assert_eq!(*reg, 0);
             assert_eq!(*base_disp, 0);
@@ -51,7 +55,10 @@ fn test_scaled_index_x2() {
             assert!(index_size.is_some());
             assert_eq!(*scale, 2);
         }
-        _ => panic!("Expected AddressBaseDisplacement, got {:?}", inst.operands[0]),
+        _ => panic!(
+            "Expected AddressBaseDisplacement, got {:?}",
+            inst.operands[0]
+        ),
     }
 }
 
@@ -61,8 +68,8 @@ fn test_scaled_index_x4() {
     // Full extension word with scale=10 (x4)
     // = 0001_1101_0001_0000 = 0x1D10
     let bytes = [
-        0x43, 0xF0,  // LEA
-        0x1D, 0x10,  // D1.l*4, null BD
+        0x43, 0xF0, // LEA
+        0x1D, 0x10, // D1.l*4, null BD
     ];
     let inst = decode_68020(&bytes);
 
@@ -80,8 +87,8 @@ fn test_scaled_index_x8() {
     // Full extension word with scale=11 (x8)
     // = 0010_1111_0001_0000 = 0x2F10
     let bytes = [
-        0x43, 0xF0,  // LEA
-        0x2F, 0x10,  // D2.l*8, null BD
+        0x43, 0xF0, // LEA
+        0x2F, 0x10, // D2.l*8, null BD
     ];
     let inst = decode_68020(&bytes);
 
@@ -101,17 +108,15 @@ fn test_base_displacement_word() {
     // Full extension word with BD size=10 (word), followed by word BD
     // = 0000_1001_0010_0000 = 0x0920
     let bytes = [
-        0x43, 0xF0,  // LEA
-        0x09, 0x20,  // D0.l, word BD
-        0x00, 0x64,  // BD = 100
+        0x43, 0xF0, // LEA
+        0x09, 0x20, // D0.l, word BD
+        0x00, 0x64, // BD = 100
     ];
     let inst = decode_68020(&bytes);
 
     assert_eq!(inst.size_bytes, 6);
     match &inst.operands[0] {
-        Operand::Ea(EffectiveAddress::AddressBaseDisplacement {
-            base_disp, ..
-        }) => {
+        Operand::Ea(EffectiveAddress::AddressBaseDisplacement { base_disp, .. }) => {
             assert_eq!(*base_disp, 100);
         }
         _ => panic!("Expected AddressBaseDisplacement"),
@@ -124,17 +129,15 @@ fn test_base_displacement_long() {
     // Full extension word with BD size=11 (long)
     // = 0000_1001_0011_0000 = 0x0930
     let bytes = [
-        0x43, 0xF0,        // LEA
-        0x09, 0x30,        // D0.l, long BD
-        0x12, 0x34, 0x56, 0x78,  // BD = 0x12345678
+        0x43, 0xF0, // LEA
+        0x09, 0x30, // D0.l, long BD
+        0x12, 0x34, 0x56, 0x78, // BD = 0x12345678
     ];
     let inst = decode_68020(&bytes);
 
     assert_eq!(inst.size_bytes, 8);
     match &inst.operands[0] {
-        Operand::Ea(EffectiveAddress::AddressBaseDisplacement {
-            base_disp, ..
-        }) => {
+        Operand::Ea(EffectiveAddress::AddressBaseDisplacement { base_disp, .. }) => {
             assert_eq!(*base_disp, 0x12345678u32 as i32);
         }
         _ => panic!("Expected AddressBaseDisplacement"),
@@ -149,15 +152,17 @@ fn test_index_suppress() {
     // Full extension word with IS=1 (index suppress), BD size=10 (word)
     // = 0000_1001_0110_0000 = 0x0960
     let bytes = [
-        0x43, 0xF0,  // LEA
-        0x09, 0x60,  // Index suppressed, word BD
-        0x00, 0x64,  // BD = 100
+        0x43, 0xF0, // LEA
+        0x09, 0x60, // Index suppressed, word BD
+        0x00, 0x64, // BD = 100
     ];
     let inst = decode_68020(&bytes);
 
     match &inst.operands[0] {
         Operand::Ea(EffectiveAddress::AddressBaseDisplacement {
-            index_reg, base_disp, ..
+            index_reg,
+            base_disp,
+            ..
         }) => {
             assert!(index_reg.is_none());
             assert_eq!(*base_disp, 100);
@@ -176,10 +181,10 @@ fn test_memory_indirect_preindexed() {
     // I/IS bits = 010 (pre-indexed, word OD)
     // = 0000_1001_0010_0010 = 0x0922
     let bytes = [
-        0x22, 0x30,  // MOVE.L (xxx,A0,xxx),D1
-        0x09, 0x22,  // D0.l, BD word, pre-indexed, OD word
-        0x00, 0x64,  // BD = 100
-        0x00, 0xC8,  // OD = 200
+        0x22, 0x30, // MOVE.L (xxx,A0,xxx),D1
+        0x09, 0x22, // D0.l, BD word, pre-indexed, OD word
+        0x00, 0x64, // BD = 100
+        0x00, 0xC8, // OD = 200
     ];
     let inst = decode_68020(&bytes);
 
@@ -188,12 +193,17 @@ fn test_memory_indirect_preindexed() {
 
     match &inst.operands[0] {
         Operand::Ea(EffectiveAddress::AddressMemoryIndirectPre {
-            base_disp, outer_disp, ..
+            base_disp,
+            outer_disp,
+            ..
         }) => {
             assert_eq!(*base_disp, 100);
             assert_eq!(*outer_disp, 200);
         }
-        _ => panic!("Expected AddressMemoryIndirectPre, got {:?}", inst.operands[0]),
+        _ => panic!(
+            "Expected AddressMemoryIndirectPre, got {:?}",
+            inst.operands[0]
+        ),
     }
 }
 
@@ -203,21 +213,26 @@ fn test_memory_indirect_postindexed() {
     // I/IS bits = 110 (post-indexed, word OD)
     // = 0000_1001_0010_0110 = 0x0926
     let bytes = [
-        0x22, 0x30,  // MOVE.L
-        0x09, 0x26,  // D0.l, BD word, post-indexed, OD word
-        0x00, 0x64,  // BD = 100
-        0x00, 0xC8,  // OD = 200
+        0x22, 0x30, // MOVE.L
+        0x09, 0x26, // D0.l, BD word, post-indexed, OD word
+        0x00, 0x64, // BD = 100
+        0x00, 0xC8, // OD = 200
     ];
     let inst = decode_68020(&bytes);
 
     match &inst.operands[0] {
         Operand::Ea(EffectiveAddress::AddressMemoryIndirectPost {
-            base_disp, outer_disp, ..
+            base_disp,
+            outer_disp,
+            ..
         }) => {
             assert_eq!(*base_disp, 100);
             assert_eq!(*outer_disp, 200);
         }
-        _ => panic!("Expected AddressMemoryIndirectPost, got {:?}", inst.operands[0]),
+        _ => panic!(
+            "Expected AddressMemoryIndirectPost, got {:?}",
+            inst.operands[0]
+        ),
     }
 }
 
@@ -230,9 +245,9 @@ fn test_pc_base_displacement() {
     // Full extension word with scale=01 (x2), BD word
     // = 0000_1011_0010_0000 = 0x0B20
     let bytes = [
-        0x41, 0xFB,  // LEA (xxx,PC,xxx),A0
-        0x0B, 0x20,  // D0.l*2, word BD
-        0x03, 0xE8,  // BD = 1000
+        0x41, 0xFB, // LEA (xxx,PC,xxx),A0
+        0x0B, 0x20, // D0.l*2, word BD
+        0x03, 0xE8, // BD = 1000
     ];
     let inst = decode_68020(&bytes);
 
@@ -254,16 +269,18 @@ fn test_pc_memory_indirect() {
     // Full extension: pre-indexed, BD word, OD word
     // = 0000_1001_0010_0010 = 0x0922
     let bytes = [
-        0x41, 0xFB,  // LEA
-        0x09, 0x22,  // D0.l, pre-indexed, BD word, OD word
-        0x03, 0xE8,  // BD = 1000
-        0x07, 0xD0,  // OD = 2000
+        0x41, 0xFB, // LEA
+        0x09, 0x22, // D0.l, pre-indexed, BD word, OD word
+        0x03, 0xE8, // BD = 1000
+        0x07, 0xD0, // OD = 2000
     ];
     let inst = decode_68020(&bytes);
 
     match &inst.operands[0] {
         Operand::Ea(EffectiveAddress::PcMemoryIndirectPre {
-            base_disp, outer_disp, ..
+            base_disp,
+            outer_disp,
+            ..
         }) => {
             assert_eq!(*base_disp, 1000);
             assert_eq!(*outer_disp, 2000);
@@ -316,8 +333,8 @@ fn test_brief_format_still_works() {
     // MOVE.L (4,A0,D0.w),D1: 0x2230 followed by brief extension
     // Brief extension: D0.w, disp=4: 0x0004
     let bytes = [
-        0x22, 0x30,  // MOVE.L (xxx,A0),D1
-        0x00, 0x04,  // Brief: D0.w, disp=4 (bit 8=0 means brief)
+        0x22, 0x30, // MOVE.L (xxx,A0),D1
+        0x00, 0x04, // Brief: D0.w, disp=4 (bit 8=0 means brief)
     ];
     let inst = decode_68020(&bytes);
 

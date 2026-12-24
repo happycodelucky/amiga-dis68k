@@ -46,10 +46,7 @@ impl fmt::Display for HunkError {
                 )
             }
             HunkError::UnknownHunkType { raw, offset } => {
-                write!(
-                    f,
-                    "unknown hunk type 0x{raw:08X} at offset 0x{offset:X}"
-                )
+                write!(f, "unknown hunk type 0x{raw:08X} at offset 0x{offset:X}")
             }
             HunkError::UnexpectedEof { context } => {
                 write!(f, "unexpected end of file while reading {context}")
@@ -61,10 +58,7 @@ impl fmt::Display for HunkError {
                 )
             }
             HunkError::HunkCountMismatch { expected, found } => {
-                write!(
-                    f,
-                    "header declares {expected} hunks but found {found}"
-                )
+                write!(f, "header declares {expected} hunks but found {found}")
             }
             HunkError::InvalidValue { context, value } => {
                 write!(f, "invalid {context}: 0x{value:08X}")

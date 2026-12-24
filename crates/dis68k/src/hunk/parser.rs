@@ -188,14 +188,14 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
         if cursor.is_eof() {
             break;
         }
-        
+
         // Peek or read next word. If we have parsed all expected hunks,
         // we should expect EOF or handle extra data (overlay? debug?).
         // For now, if we've reached the count, we stop unless there's more.
         // But the standard format is strictly sequential.
-        
+
         // If we are about to read a hunk type but have already fulfilled the count?
-        // Some linkers might append debug info or overlay. 
+        // Some linkers might append debug info or overlay.
         // We'll stick to the loop condition but check consistency at the end.
 
         let type_word = match cursor.read_u32_be() {
@@ -453,10 +453,7 @@ fn parse_symbols(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), Hunk
         }
         let byte_len = (name_longs as usize) * 4;
         let name_bytes = cursor.read_bytes(byte_len)?;
-        let str_end = name_bytes
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(byte_len);
+        let str_end = name_bytes.iter().position(|&b| b == 0).unwrap_or(byte_len);
         let name = String::from_utf8_lossy(&name_bytes[..str_end]).into_owned();
         let value = cursor.read_u32_be()?;
 
@@ -672,7 +669,7 @@ mod tests {
         out.extend_from_slice(b"_mai");
         out.extend_from_slice(b"n\x00\x00\x00");
         out.extend_from_slice(&0u32.to_be_bytes()); // value = 0
-        // End of symbols
+                                                    // End of symbols
         out.extend_from_slice(&0u32.to_be_bytes());
 
         // HUNK_END
@@ -704,12 +701,18 @@ mod tests {
         // Header
         out.extend_from_slice(&hunk_ids::HUNK_HEADER.to_be_bytes());
         out.extend_from_slice(&0u32.to_be_bytes()); // no lib names
-        
+
         // Number of hunks - 70000 (exceeds 65536 limit)
         out.extend_from_slice(&70000u32.to_be_bytes());
-        
+
         let result = parse_hunk_file(&out);
-        assert!(matches!(result, Err(HunkError::InvalidValue { context: "hunk count > 65536", .. })));
+        assert!(matches!(
+            result,
+            Err(HunkError::InvalidValue {
+                context: "hunk count > 65536",
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -718,10 +721,10 @@ mod tests {
 
         // Header
         out.extend_from_slice(&hunk_ids::HUNK_HEADER.to_be_bytes());
-        out.extend_from_slice(&0u32.to_be_bytes()); 
-        out.extend_from_slice(&1u32.to_be_bytes()); 
-        out.extend_from_slice(&0u32.to_be_bytes()); 
-        out.extend_from_slice(&0u32.to_be_bytes()); 
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&0u32.to_be_bytes());
         out.extend_from_slice(&1u32.to_be_bytes()); // size: 1 long
 
         // HUNK_CODE
@@ -732,7 +735,7 @@ mod tests {
         // HUNK_RELOC32 with huge count
         out.extend_from_slice(&hunk_ids::HUNK_RELOC32.to_be_bytes());
         out.extend_from_slice(&0x100000u32.to_be_bytes()); // Huge count
-        // We stop here. The file is now too short to contain 0x100000 * 4 bytes.
+                                                           // We stop here. The file is now too short to contain 0x100000 * 4 bytes.
 
         let result = parse_hunk_file(&out);
         // Should fail with TooShort, NOT panic with OOM

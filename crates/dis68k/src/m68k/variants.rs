@@ -34,7 +34,7 @@ impl std::fmt::Display for CpuVariant {
 
 impl CpuVariant {
     /// Parse a variant from a string like "68000" or "68020".
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn from_name(s: &str) -> Option<Self> {
         match s {
             "68000" | "m68000" | "M68000" => Some(CpuVariant::M68000),
             "68010" | "m68010" | "M68010" => Some(CpuVariant::M68010),

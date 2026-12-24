@@ -146,7 +146,7 @@ pub enum Mnemonic {
     Neg,
     Negx,
     Ext,
-    Extb,  // 68020+ byte-to-long sign extend
+    Extb, // 68020+ byte-to-long sign extend
     Clr,
 
     // Compare/test
@@ -210,7 +210,7 @@ pub enum Mnemonic {
     Nop,
     Illegal,
     Trap,
-    Trapcc,  // 68020+ conditional trap
+    Trapcc, // 68020+ conditional trap
     Trapv,
     Stop,
 
@@ -225,20 +225,20 @@ pub enum Mnemonic {
     Swap,
     Tas,
     Chk,
-    Chk2,    // 68020+ check against bounds pair
-    Cmp2,    // 68020+ compare against bounds pair
-    Cas,     // 68020+ compare and swap
-    Cas2,    // 68020+ compare and swap dual
-    Pack,    // 68020+ BCD pack
-    Unpk,    // 68020+ BCD unpack
-    Movec,   // 68010+ move control register
-    Moves,   // 68010+ move address space
-    Rtd,     // 68010+ return and deallocate
+    Chk2,  // 68020+ check against bounds pair
+    Cmp2,  // 68020+ compare against bounds pair
+    Cas,   // 68020+ compare and swap
+    Cas2,  // 68020+ compare and swap dual
+    Pack,  // 68020+ BCD pack
+    Unpk,  // 68020+ BCD unpack
+    Movec, // 68010+ move control register
+    Moves, // 68010+ move address space
+    Rtd,   // 68010+ return and deallocate
     Reset,
 
     // Pseudo-instruction for unrecognized data
     Dc,
-    TrapA,   // A-line trap (Amiga system calls)
+    TrapA, // A-line trap (Amiga system calls)
 }
 
 impl Mnemonic {
@@ -348,7 +348,10 @@ impl Mnemonic {
 
     /// Returns true if this mnemonic takes a condition code suffix.
     pub fn is_conditional(&self) -> bool {
-        matches!(self, Mnemonic::Bcc | Mnemonic::Dbcc | Mnemonic::Scc | Mnemonic::Trapcc)
+        matches!(
+            self,
+            Mnemonic::Bcc | Mnemonic::Dbcc | Mnemonic::Scc | Mnemonic::Trapcc
+        )
     }
 }
 

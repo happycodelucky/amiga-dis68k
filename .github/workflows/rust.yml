@@ -16,7 +16,17 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - name: Install toolchain components
+      run: |
+        rustup component add clippy rustfmt
+        rustup target add wasm32-unknown-unknown
+    - name: Check formatting
+      run: cargo fmt --all -- --check
+    - name: Lint
+      run: cargo clippy --workspace --all-targets -- -D warnings
     - name: Build
       run: cargo build --verbose
     - name: Run tests
       run: cargo test --verbose
+    - name: Build library for WASM
+      run: cargo build -p dis68k --target wasm32-unknown-unknown

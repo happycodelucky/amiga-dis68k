@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::hunk::types::Hunk;
 use super::amiga;
+use crate::hunk::types::Hunk;
 
 /// Trait for resolving addresses and LVO offsets to symbolic names.
 pub trait SymbolResolver {
@@ -61,8 +61,7 @@ impl LvoResolver {
 
 impl SymbolResolver for LvoResolver {
     fn resolve_lvo(&self, offset: i16) -> Option<String> {
-        amiga::lookup_lvo(&self.library_name, offset)
-            .map(|s| s.to_string())
+        amiga::lookup_lvo(&self.library_name, offset).map(|s| s.to_string())
     }
 
     fn resolve_address(&self, _address: u32) -> Option<String> {
@@ -116,6 +115,12 @@ impl CompositeResolver {
     }
 }
 
+impl Default for CompositeResolver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SymbolResolver for CompositeResolver {
     fn resolve_lvo(&self, offset: i16) -> Option<String> {
         for r in &self.resolvers {
@@ -143,15 +148,24 @@ mod tests {
     #[test]
     fn auto_label_resolver() {
         let resolver = AutoLabelResolver::from_targets(vec![0x001A, 0x0042]);
-        assert_eq!(resolver.resolve_address(0x001A), Some("loc_001A".to_string()));
-        assert_eq!(resolver.resolve_address(0x0042), Some("loc_0042".to_string()));
+        assert_eq!(
+            resolver.resolve_address(0x001A),
+            Some("loc_001A".to_string())
+        );
+        assert_eq!(
+            resolver.resolve_address(0x0042),
+            Some("loc_0042".to_string())
+        );
         assert_eq!(resolver.resolve_address(0x0099), None);
     }
 
     #[test]
     fn lvo_resolver() {
         let resolver = LvoResolver::new("exec");
-        assert_eq!(resolver.resolve_lvo(-552), Some("_LVOOpenLibrary".to_string()));
+        assert_eq!(
+            resolver.resolve_lvo(-552),
+            Some("_LVOOpenLibrary".to_string())
+        );
         assert_eq!(resolver.resolve_lvo(-999), None);
         assert_eq!(resolver.resolve_address(0x100), None);
     }
@@ -168,8 +182,14 @@ mod tests {
         let lvo = LvoResolver::new("exec");
         composite.add(Box::new(lvo));
 
-        assert_eq!(composite.resolve_address(0x001A), Some("loc_001A".to_string()));
-        assert_eq!(composite.resolve_lvo(-552), Some("_LVOOpenLibrary".to_string()));
+        assert_eq!(
+            composite.resolve_address(0x001A),
+            Some("loc_001A".to_string())
+        );
+        assert_eq!(
+            composite.resolve_lvo(-552),
+            Some("_LVOOpenLibrary".to_string())
+        );
     }
 
     #[test]
@@ -182,8 +202,14 @@ mod tests {
             data: vec![],
             relocations: vec![],
             symbols: vec![
-                crate::hunk::types::Symbol { name: "_main".to_string(), value: 0x0000 },
-                crate::hunk::types::Symbol { name: "_exit".to_string(), value: 0x0020 },
+                crate::hunk::types::Symbol {
+                    name: "_main".to_string(),
+                    value: 0x0000,
+                },
+                crate::hunk::types::Symbol {
+                    name: "_exit".to_string(),
+                    value: 0x0020,
+                },
             ],
             name: None,
             debug_data: None,

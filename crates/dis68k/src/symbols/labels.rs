@@ -68,7 +68,12 @@ fn extract_targets(
     // Only consider control-flow instructions
     let is_control_flow = matches!(
         mnemonic,
-        Mnemonic::Bra | Mnemonic::Bsr | Mnemonic::Bcc | Mnemonic::Jmp | Mnemonic::Jsr | Mnemonic::Dbcc
+        Mnemonic::Bra
+            | Mnemonic::Bsr
+            | Mnemonic::Bcc
+            | Mnemonic::Jmp
+            | Mnemonic::Jsr
+            | Mnemonic::Dbcc
     );
 
     if !is_control_flow {
@@ -120,7 +125,11 @@ mod tests {
             0x4E, 0x71, // nop (target at offset 8)
         ];
         let targets = collect_branch_targets(&code, 0, CpuVariant::M68000);
-        assert!(targets.contains(&8), "should find branch target at 8, got: {:?}", targets);
+        assert!(
+            targets.contains(&8),
+            "should find branch target at 8, got: {:?}",
+            targets
+        );
     }
 
     #[test]

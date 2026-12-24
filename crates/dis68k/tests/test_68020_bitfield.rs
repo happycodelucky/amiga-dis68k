@@ -1,10 +1,10 @@
-/// Tests for 68020+ bit field instructions:
-/// BFTST, BFEXTU, BFCHG, BFEXTS, BFCLR, BFFFO, BFSET, BFINS
+//! Tests for 68020+ bit field instructions:
+//! BFTST, BFEXTU, BFCHG, BFEXTS, BFCLR, BFFFO, BFSET, BFINS
 
-use dis68k::m68k::decode::decode_instruction;
-use dis68k::m68k::variants::CpuVariant;
-use dis68k::m68k::instruction::{Instruction, Mnemonic, Operand, BitFieldParam};
 use dis68k::m68k::addressing::EffectiveAddress;
+use dis68k::m68k::decode::decode_instruction;
+use dis68k::m68k::instruction::{BitFieldParam, Instruction, Mnemonic, Operand};
+use dis68k::m68k::variants::CpuVariant;
 use dis68k::output::formatter::{format_instruction, FormatOptions};
 
 fn decode_68000(bytes: &[u8]) -> Instruction {
@@ -27,11 +27,17 @@ fn test_bftst_immediate_offset_width() {
     assert_eq!(inst.size_bytes, 4);
     assert_eq!(inst.cpu_required, CpuVariant::M68020);
     assert_eq!(inst.operands.len(), 2);
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::DataDirect(0)));
-    assert_eq!(inst.operands[1], Operand::BitField {
-        offset: BitFieldParam::Immediate(4),
-        width: BitFieldParam::Immediate(12),
-    });
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::DataDirect(0))
+    );
+    assert_eq!(
+        inst.operands[1],
+        Operand::BitField {
+            offset: BitFieldParam::Immediate(4),
+            width: BitFieldParam::Immediate(12),
+        }
+    );
 }
 
 #[test]
@@ -41,10 +47,13 @@ fn test_bftst_register_offset_width() {
     let inst = decode_68020(&bytes);
 
     assert_eq!(inst.mnemonic, Mnemonic::Bftst);
-    assert_eq!(inst.operands[1], Operand::BitField {
-        offset: BitFieldParam::Register(1),
-        width: BitFieldParam::Register(2),
-    });
+    assert_eq!(
+        inst.operands[1],
+        Operand::BitField {
+            offset: BitFieldParam::Register(1),
+            width: BitFieldParam::Register(2),
+        }
+    );
 }
 
 #[test]
@@ -64,12 +73,21 @@ fn test_bfextu_d0_to_d3() {
 
     assert_eq!(inst.mnemonic, Mnemonic::Bfextu);
     assert_eq!(inst.operands.len(), 3);
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::DataDirect(0)));
-    assert_eq!(inst.operands[1], Operand::BitField {
-        offset: BitFieldParam::Immediate(4),
-        width: BitFieldParam::Immediate(8),
-    });
-    assert_eq!(inst.operands[2], Operand::Ea(EffectiveAddress::DataDirect(3)));
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::DataDirect(0))
+    );
+    assert_eq!(
+        inst.operands[1],
+        Operand::BitField {
+            offset: BitFieldParam::Immediate(4),
+            width: BitFieldParam::Immediate(8),
+        }
+    );
+    assert_eq!(
+        inst.operands[2],
+        Operand::Ea(EffectiveAddress::DataDirect(3))
+    );
 }
 
 // ─── BFCHG Tests ─────────────────────────────────────────────────
@@ -82,10 +100,13 @@ fn test_bfchg_width_zero_means_32() {
     let inst = decode_68020(&bytes);
 
     assert_eq!(inst.mnemonic, Mnemonic::Bfchg);
-    assert_eq!(inst.operands[1], Operand::BitField {
-        offset: BitFieldParam::Immediate(0),
-        width: BitFieldParam::Immediate(0),  // 0 encodes as 32
-    });
+    assert_eq!(
+        inst.operands[1],
+        Operand::BitField {
+            offset: BitFieldParam::Immediate(0),
+            width: BitFieldParam::Immediate(0), // 0 encodes as 32
+        }
+    );
 }
 
 // ─── BFEXTS Tests ────────────────────────────────────────────────
@@ -117,11 +138,17 @@ fn test_bfffo() {
     let inst = decode_68020(&bytes);
 
     assert_eq!(inst.mnemonic, Mnemonic::Bfffo);
-    assert_eq!(inst.operands[1], Operand::BitField {
-        offset: BitFieldParam::Register(2),
-        width: BitFieldParam::Immediate(8),
-    });
-    assert_eq!(inst.operands[2], Operand::Ea(EffectiveAddress::DataDirect(4)));
+    assert_eq!(
+        inst.operands[1],
+        Operand::BitField {
+            offset: BitFieldParam::Register(2),
+            width: BitFieldParam::Immediate(8),
+        }
+    );
+    assert_eq!(
+        inst.operands[2],
+        Operand::Ea(EffectiveAddress::DataDirect(4))
+    );
 }
 
 // ─── BFSET Tests ─────────────────────────────────────────────────
@@ -145,12 +172,21 @@ fn test_bfins_dn_source_first() {
     assert_eq!(inst.mnemonic, Mnemonic::Bfins);
     assert_eq!(inst.operands.len(), 3);
     // BFINS has source register first
-    assert_eq!(inst.operands[0], Operand::Ea(EffectiveAddress::DataDirect(5)));
-    assert_eq!(inst.operands[1], Operand::Ea(EffectiveAddress::DataDirect(0)));
-    assert_eq!(inst.operands[2], Operand::BitField {
-        offset: BitFieldParam::Immediate(0),
-        width: BitFieldParam::Immediate(16),
-    });
+    assert_eq!(
+        inst.operands[0],
+        Operand::Ea(EffectiveAddress::DataDirect(5))
+    );
+    assert_eq!(
+        inst.operands[1],
+        Operand::Ea(EffectiveAddress::DataDirect(0))
+    );
+    assert_eq!(
+        inst.operands[2],
+        Operand::BitField {
+            offset: BitFieldParam::Immediate(0),
+            width: BitFieldParam::Immediate(16),
+        }
+    );
 }
 
 // ─── Formatter Tests ─────────────────────────────────────────────
