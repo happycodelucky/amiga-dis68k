@@ -10,7 +10,10 @@ use crate::hunk::types::Hunk;
 
 /// Trait for resolving addresses and LVO offsets to symbolic names.
 pub trait SymbolResolver {
-    /// Resolve a library vector offset to a function name.
+    /// Resolve an exec.library vector offset to a function name.
+    ///
+    /// The listing only asks when A6 is known to hold ExecBase. Other
+    /// libraries need base tracking, which is planned as T4.3 in docs/TASKS.md.
     fn resolve_lvo(&self, offset: i16) -> Option<String>;
 
     /// Resolve an address within a hunk to a label name.
@@ -45,8 +48,8 @@ impl SymbolResolver for HunkSymbolResolver {
 
 /// Resolves LVO offsets using the static Amiga OS library tables.
 ///
-/// For now, this resolves against a single library (typically "exec"
-/// since A6 is assumed to be ExecBase without data-flow analysis).
+/// This resolves against a single library. Use "exec" for listings, which
+/// only look up calls where A6 is known to be ExecBase.
 pub struct LvoResolver {
     library_name: String,
 }

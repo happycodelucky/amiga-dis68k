@@ -40,8 +40,8 @@ Do this first. The LVO errors survived because the table and its tests came from
 These produce incorrect results today. All were reproduced except where marked *(by reading)*.
 
 ### Symbols
-- [ ] **T1.1 Rebuild the LVO tables (M).** Wrong entries: exec 36 of 115 (-318 to -546), dos 26 of 62 (from -168), graphics 36 of 47 (from -198), intuition 25 of 58 (from -252). Example: exec -414 is `CloseLibrary`, but we print `WaitIO`. Generate the tables from `.fd` files, and correct `docs/research/amiga-system-symbols.md`. *Files:* `symbols/amiga.rs`. *Done when:* every entry matches the `.fd` order, and the test asserting `CloseLibrary` = -504 is gone.
-- [ ] **T1.2 Stop guessing exec (S).** Until T4.3 exists, name an A6 call only when A6 was visibly loaded from address 4; otherwise leave it unnamed. In the fixture, `jsr (-30,a6)` at `$138` is dos `Open` but is labelled `Supervisor`.
+- [x] **T1.1 Rebuild the LVO tables (M).** Wrong entries: exec 36 of 115 (-318 to -546), dos 26 of 62 (from -168), graphics 36 of 47 (from -198), intuition 25 of 58 (from -252). Example: exec -414 is `CloseLibrary`, but we print `WaitIO`. Generate the tables from `.fd` files, and correct `docs/research/amiga-system-symbols.md`. *Files:* `symbols/amiga.rs`. *Done when:* every entry matches the `.fd` order, and the test asserting `CloseLibrary` = -504 is gone.
+- [x] **T1.2 Stop guessing exec (S).** Until T4.3 exists, name an A6 call only when A6 was visibly loaded from address 4; otherwise leave it unnamed. In the fixture, `jsr (-30,a6)` at `$138` is dos `Open` but is labelled `Supervisor`.
 
 ### Hunk parser (`hunk/parser.rs`, `hunk/types.rs`)
 - [ ] **T1.3 Chip and fast are swapped (S).** Bit 30 is chip and bit 31 is fast. The fixture's chip hunk is reported as `FAST`.

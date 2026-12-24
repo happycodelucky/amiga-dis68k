@@ -5,6 +5,7 @@
 //! resolver system for mapping addresses to symbolic names.
 
 pub mod amiga;
+pub mod exec_base;
 pub mod labels;
 pub mod resolver;
 
