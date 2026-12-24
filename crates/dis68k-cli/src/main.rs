@@ -22,7 +22,7 @@ struct Cli {
     #[arg(long)]
     hunk_info: bool,
 
-    /// Disable Amiga OS symbol resolution
+    /// Disable labels and OS call names
     #[arg(long)]
     no_symbols: bool,
 

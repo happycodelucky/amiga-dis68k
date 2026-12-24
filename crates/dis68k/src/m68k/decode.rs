@@ -38,6 +38,8 @@ struct DecodeCtx<'a> {
     pos: usize,
     start: usize,
     cpu: CpuVariant,
+    /// Where the extension words of each operand began, in decoding order.
+    extension_starts: Vec<usize>,
 }
 
 impl<'a> DecodeCtx<'a> {
@@ -48,6 +50,7 @@ impl<'a> DecodeCtx<'a> {
             pos: offset,
             start: offset,
             cpu,
+            extension_starts: Vec::new(),
         }
     }
 
@@ -118,6 +121,9 @@ impl<'a> DecodeCtx<'a> {
                 mode,
                 reg,
             });
+        }
+        if mode >= 5 {
+            self.extension_starts.push(self.bytes_consumed());
         }
         match mode {
             0 => Ok(EffectiveAddress::DataDirect(reg)),
@@ -393,9 +399,29 @@ impl<'a> DecodeCtx<'a> {
             mnemonic,
             size,
             condition,
+            extension_offsets: self.extension_offsets(&operands),
             operands,
             cpu_required,
         }
+    }
+
+    /// Match the recorded extension words with the operands they belong to.
+    ///
+    /// Operands are encoded in the order they are written. Matching starts from
+    /// the last one because a leading immediate may not have been recorded: the
+    /// bit number of `btst #n,<ea>` is read directly.
+    fn extension_offsets(&self, operands: &[Operand]) -> Vec<Option<u8>> {
+        let mut starts = self.extension_starts.iter().rev();
+        let mut offsets: Vec<_> = operands
+            .iter()
+            .rev()
+            .map(|operand| match operand {
+                Operand::Ea(ea) if ea.has_extension() => starts.next().map(|&start| start as u8),
+                _ => None,
+            })
+            .collect();
+        offsets.reverse();
+        offsets
     }
 }
 
@@ -921,14 +947,14 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
             return Ok(make_dc_word(ctx, opcode));
         }
         let an = (opcode & 0x7) as u8;
-        let disp = ctx.read_u32()? as i32;
+        let disp = read_immediate(ctx, Size::Long)?;
         return Ok(ctx.make_inst(
             Mnemonic::Link,
             Some(Size::Long),
             None,
             vec![
                 Operand::Ea(EffectiveAddress::AddressDirect(an)),
-                Operand::Ea(EffectiveAddress::Immediate(disp as u32)),
+                Operand::Ea(EffectiveAddress::Immediate(disp)),
             ],
             CpuVariant::M68020,
         ));
@@ -1277,7 +1303,7 @@ fn decode_group5(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
                 }
                 3 => {
                     // TRAPcc.L #imm
-                    let imm = ctx.read_u32()?;
+                    let imm = read_immediate(ctx, Size::Long)?;
                     vec![Operand::Ea(EffectiveAddress::Immediate(imm))]
                 }
                 4 => {
@@ -2190,6 +2216,7 @@ fn decode_size_2bit(bits: u16) -> Result<Size, DecodeError> {
 }
 
 fn read_immediate(ctx: &mut DecodeCtx<'_>, size: Size) -> Result<u32, DecodeError> {
+    ctx.extension_starts.push(ctx.bytes_consumed());
     match size {
         Size::Byte => {
             let w = ctx.read_u16()?;
@@ -2213,6 +2240,7 @@ fn make_dc_word(ctx: &DecodeCtx<'_>, opcode: u16) -> Instruction {
         size: Some(Size::Word),
         condition: None,
         operands: vec![Operand::Ea(EffectiveAddress::Immediate(opcode as u32))],
+        extension_offsets: vec![None],
         cpu_required: CpuVariant::M68000,
     }
 }
@@ -2232,6 +2260,33 @@ mod tests {
 
     fn decode_with_cpu(bytes: &[u8], cpu: CpuVariant) -> Instruction {
         decode_instruction(bytes, 0, 0, cpu).unwrap()
+    }
+
+    #[test]
+    fn extension_word_positions() {
+        let offsets = |words: &[u16]| {
+            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+            let inst = decode(&bytes);
+            assert_eq!(inst.size_bytes as usize, bytes.len());
+            inst.extension_offsets
+        };
+        // move.l $1.l,$2.l
+        assert_eq!(offsets(&[0x23F9, 0, 1, 0, 2]), [Some(2), Some(6)]);
+        // move.l #1,(4,a0) and move.l d0,(4,a0)
+        assert_eq!(offsets(&[0x217C, 0, 1, 4]), [Some(2), Some(6)]);
+        assert_eq!(offsets(&[0x2140, 4]), [None, Some(2)]);
+        // cmpi.l #1,(4,pc) and addi.w #1,d0
+        assert_eq!(offsets(&[0x0CBA, 0, 1, 4]), [Some(2), Some(6)]);
+        assert_eq!(offsets(&[0x0640, 1]), [Some(2), None]);
+        // btst #1,(4,pc) and btst #1,(a0): the bit number is not recorded
+        assert_eq!(offsets(&[0x083A, 1, 4]), [None, Some(4)]);
+        assert_eq!(offsets(&[0x0810, 1]), [None, None]);
+        // movem.l (4,pc),d0 and bfextu (4,pc){0:8},d1
+        assert_eq!(offsets(&[0x4CFA, 1, 4]), [Some(4), None]);
+        assert_eq!(offsets(&[0xE9FA, 0x1008, 4]), [Some(4), None, None]);
+        // link.l a0,#4 and trapt.l #4
+        assert_eq!(offsets(&[0x4808, 0, 4]), [None, Some(2)]);
+        assert_eq!(offsets(&[0x50FB, 0, 4]), [Some(2)]);
     }
 
     #[test]

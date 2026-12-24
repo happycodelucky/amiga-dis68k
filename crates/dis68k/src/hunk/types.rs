@@ -193,6 +193,9 @@ impl std::fmt::Display for HunkType {
 pub struct Relocation {
     /// The hunk index whose load address gets added to each offset.
     pub target_hunk: u32,
+    /// The loader also subtracts the address of the patched longword itself
+    /// (HUNK_RELRELOC32).
+    pub pc_relative: bool,
     /// Byte offsets within the current hunk that need patching.
     pub offsets: Vec<u32>,
 }

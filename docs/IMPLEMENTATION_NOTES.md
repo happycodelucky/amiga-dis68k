@@ -47,9 +47,25 @@ HUNK_END
 
 HUNK_EXT entries have a different structure from HUNK_SYMBOL — the upper 8 bits of the name-length word encode an entry type that determines what follows. Types < 128 are definitions (name + value), types >= 128 are references (name + count + offsets). The common symbol types (130, 137) add an extra size word. The parser skips HUNK_EXT entirely.
 
+## Labels
+
+A listing is made in three passes:
+
+1. `lay_out()` divides each hunk into lines and lists every reference.
+2. `Labels::new()` chooses a name for each location.
+3. `generate_listing()` prints the lines.
+
+- **Addresses are a hunk and an offset** (`HunkAddress`), because hunks load at unrelated addresses.
+- **An absolute address is a reference only if it is relocated.** Otherwise it is a fixed location, such as `$DFF096`.
+- **PC-relative operands count from their own extension word**, not always from the opcode + 2. In `cmpi.l #1,(d,pc)` the immediate comes first. The decoder records the position in `Instruction::extension_offsets`.
+- **PC-relative relocations are relative to the patched longword.** With `HUNK_RELRELOC32` the file stores the offset in the target hunk. In `(bd.l,pc)` the longword is 2 bytes after the PC, so those 2 bytes are subtracted. In data these print as `dc.l label-*`.
+- **Reserved memory can hold pointers.** The loader relocates the whole allocation, and treats what the file does not store as zero.
+- **A label is defined only where a line starts.** Data is divided at its targets. Code cannot be, so a target inside an instruction prints as `loc_0010+2`, and a symbol there as `name equ loc_0010+2`.
+- **Relocated pointers can lie outside their hunk.** They print relative to its nearest end. A branch outside the hunk prints as a number, because it is probably data.
+
 ## Naming exec Calls
 
-`ExecBaseTracker` names an A6 call only after a visible `movea.l 4.w,a6`. A relocated operand of 4 does not count, because it is offset 4 of another hunk. The state is dropped at every offset in `collect_entry_points()`: symbols, branch targets, PC-relative `jmp`/`jsr`/`lea`/`pea` targets and relocated pointers from any hunk. Targets of computed jumps are not known.
+`ExecBaseTracker` names an A6 call only after a visible `movea.l 4.w,a6`. A relocated operand of 4 does not count, because it is offset 4 of another hunk. The state is dropped at every offset in `HunkLayout::targets`: symbols and everything the program refers to, from any hunk. Targets of computed jumps are not known.
 
 ## 68k Instruction Decoder
 

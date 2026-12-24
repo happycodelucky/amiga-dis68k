@@ -1,6 +1,5 @@
 use crate::m68k::addressing::{EffectiveAddress, IndexRegister};
 use crate::m68k::instruction::*;
-use crate::symbols::resolver::SymbolResolver;
 
 /// Options controlling assembly output formatting.
 #[derive(Debug, Clone, Default)]
@@ -19,8 +18,36 @@ pub struct FormattedInstruction {
     pub operands: String,
 }
 
+/// The parts of an operand that can hold an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperandPart {
+    /// A branch target, an absolute address, an immediate, or the displacement
+    /// of a PC-relative or 68020 full-format operand.
+    Main,
+    /// The outer displacement of a 68020 memory-indirect operand.
+    Outer,
+}
+
+impl OperandPart {
+    pub(crate) const ALL: [OperandPart; 2] = [OperandPart::Main, OperandPart::Outer];
+}
+
+/// Gives the name of the address that part of an operand refers to. The first
+/// argument is the operand's index.
+pub type OperandNames<'a> = &'a dyn Fn(usize, OperandPart) -> Option<String>;
+
 /// Format a decoded instruction into Motorola assembly syntax.
 pub fn format_instruction(inst: &Instruction, opts: &FormatOptions) -> FormattedInstruction {
+    format_instruction_with_names(inst, opts, &|_, _| None)
+}
+
+/// Like `format_instruction`, but with names in place of addresses, such as
+/// `beq loc_001A` instead of `beq $0000001A`.
+pub fn format_instruction_with_names(
+    inst: &Instruction,
+    opts: &FormatOptions,
+    names: OperandNames<'_>,
+) -> FormattedInstruction {
     let hex_bytes = inst
         .raw_bytes
         .iter()
@@ -69,7 +96,7 @@ pub fn format_instruction(inst: &Instruction, opts: &FormatOptions) -> Formatted
         mnemonic = mnemonic.to_uppercase();
     }
 
-    let operands = format_operands(inst, opts);
+    let operands = format_operands(inst, names);
 
     FormattedInstruction {
         hex_bytes,
@@ -78,182 +105,41 @@ pub fn format_instruction(inst: &Instruction, opts: &FormatOptions) -> Formatted
     }
 }
 
-/// Format a decoded instruction with symbol resolution for branch targets.
-///
-/// Like `format_instruction`, but displacement operands are resolved to
-/// label names when possible (e.g., `beq loc_001A` instead of `beq $0000001A`).
-pub fn format_instruction_with_resolver(
-    inst: &Instruction,
-    opts: &FormatOptions,
-    resolver: Option<&dyn SymbolResolver>,
-) -> FormattedInstruction {
-    let hex_bytes = inst
-        .raw_bytes
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<String>();
-
-    let mut mnemonic = String::new();
-
-    let base_name = inst.mnemonic.name();
-    mnemonic.push_str(base_name);
-
-    if inst.mnemonic.is_conditional() {
-        if let Some(cond) = &inst.condition {
-            mnemonic.push_str(cond.suffix());
-        }
-    }
-
-    if let Some(size) = &inst.size {
-        if !matches!(
-            inst.mnemonic,
-            Mnemonic::Bra
-                | Mnemonic::Bsr
-                | Mnemonic::Bcc
-                | Mnemonic::Dbcc
-                | Mnemonic::Jmp
-                | Mnemonic::Jsr
-                | Mnemonic::Nop
-                | Mnemonic::Rts
-                | Mnemonic::Rte
-                | Mnemonic::Rtr
-                | Mnemonic::Trap
-                | Mnemonic::Trapv
-                | Mnemonic::Illegal
-                | Mnemonic::Reset
-                | Mnemonic::Unlk
-                | Mnemonic::Moveq
-                | Mnemonic::TrapA
-        ) {
-            mnemonic.push_str(size.suffix());
-        }
-    }
-
-    if opts.uppercase {
-        mnemonic = mnemonic.to_uppercase();
-    }
-
-    let operands = format_operands_with_resolver(inst, opts, resolver);
-
-    FormattedInstruction {
-        hex_bytes,
-        mnemonic,
-        operands,
-    }
-}
-
-fn format_operands_with_resolver(
-    inst: &Instruction,
-    opts: &FormatOptions,
-    resolver: Option<&dyn SymbolResolver>,
-) -> String {
-    if inst.operands.is_empty() {
-        return String::new();
-    }
-
+fn format_operands(inst: &Instruction, names: OperandNames<'_>) -> String {
     // BitField operands concatenate directly (no comma) to the preceding operand
     let mut result = String::new();
     for (i, op) in inst.operands.iter().enumerate() {
         if i > 0 && !matches!(op, Operand::BitField { .. }) {
             result.push(',');
         }
-        result.push_str(&format_operand_with_resolver(op, inst, opts, resolver));
+        result.push_str(&format_operand(op, inst, &|part| names(i, part)));
     }
     result
 }
 
-fn format_operand_with_resolver(
+fn format_operand(
     op: &Operand,
     inst: &Instruction,
-    opts: &FormatOptions,
-    resolver: Option<&dyn SymbolResolver>,
+    name: &dyn Fn(OperandPart) -> Option<String>,
 ) -> String {
-    match op {
-        Operand::Displacement8(d) => {
-            let target = (inst.address as i32) + 2 + (*d as i32);
-            if let Some(res) = resolver {
-                if target >= 0 {
-                    if let Some(label) = res.resolve_address(target as u32) {
-                        return label;
-                    }
-                }
-            }
-            format!("${target:08X}")
-        }
-        Operand::Displacement16(d) => {
-            let target = (inst.address as i32) + 2 + (*d as i32);
-            if let Some(res) = resolver {
-                if target >= 0 {
-                    if let Some(label) = res.resolve_address(target as u32) {
-                        return label;
-                    }
-                }
-            }
-            format!("${target:08X}")
-        }
-        Operand::Displacement32(d) => {
-            let target = (inst.address as i64) + 2 + (*d as i64);
-            if let Some(res) = resolver {
-                if target >= 0 {
-                    if let Some(label) = res.resolve_address(target as u32) {
-                        return label;
-                    }
-                }
-            }
-            format!("${target:08X}")
-        }
-        // All other operands delegate to the original formatter
-        _ => format_operand(op, inst, opts),
-    }
-}
-
-fn format_operands(inst: &Instruction, opts: &FormatOptions) -> String {
-    if inst.operands.is_empty() {
-        return String::new();
-    }
-
-    // BitField operands concatenate directly (no comma) to the preceding operand
-    let mut result = String::new();
-    for (i, op) in inst.operands.iter().enumerate() {
-        if i > 0 && !matches!(op, Operand::BitField { .. }) {
-            result.push(',');
-        }
-        result.push_str(&format_operand(op, inst, opts));
-    }
-    result
-}
-
-fn format_operand(op: &Operand, inst: &Instruction, _opts: &FormatOptions) -> String {
+    // Branch target = PC + 2 + displacement
+    // (PC is address of opcode word + 2 at the time displacement is applied)
+    let branch_target = |displacement: i64| {
+        let target = i64::from(inst.address) + 2 + displacement;
+        name(OperandPart::Main).unwrap_or_else(|| format!("${:08X}", target as u32))
+    };
     match op {
         // Data directives take a plain value, not an immediate
         Operand::Ea(EffectiveAddress::Immediate(val)) if inst.mnemonic == Mnemonic::Dc => {
             format!("${val:04X}")
         }
-        Operand::Ea(ea) => format_ea(ea),
+        Operand::Ea(ea) => format_ea(ea, name),
         Operand::RegisterList(mask) => format_register_list(*mask, inst),
         Operand::QuickImmediate(n) => format!("#{n}"),
-        Operand::MoveqImmediate(n) => {
-            if *n >= 0 {
-                format!("#{n}")
-            } else {
-                // Show as signed decimal
-                format!("#{n}")
-            }
-        }
-        Operand::Displacement8(d) => {
-            // Branch target = PC + 2 + displacement
-            // (PC is address of opcode word + 2 at the time displacement is applied)
-            let target = (inst.address as i32) + 2 + (*d as i32);
-            format!("${target:08X}")
-        }
-        Operand::Displacement16(d) => {
-            let target = (inst.address as i32) + 2 + (*d as i32);
-            format!("${target:08X}")
-        }
-        Operand::Displacement32(d) => {
-            let target = (inst.address as i64) + 2 + (*d as i64);
-            format!("${target:08X}")
-        }
+        Operand::MoveqImmediate(n) => format!("#{n}"),
+        Operand::Displacement8(d) => branch_target(i64::from(*d)),
+        Operand::Displacement16(d) => branch_target(i64::from(*d)),
+        Operand::Displacement32(d) => branch_target(i64::from(*d)),
         Operand::TrapVector(n) => format!("#{n}"),
         Operand::Ccr => "ccr".to_string(),
         Operand::Sr => "sr".to_string(),
@@ -262,7 +148,11 @@ fn format_operand(op: &Operand, inst: &Instruction, _opts: &FormatOptions) -> St
     }
 }
 
-fn format_ea(ea: &EffectiveAddress) -> String {
+fn format_ea(ea: &EffectiveAddress, name: &dyn Fn(OperandPart) -> Option<String>) -> String {
+    let named_or =
+        |displacement: i32| name(OperandPart::Main).unwrap_or_else(|| displacement.to_string());
+    let outer_named_or =
+        |displacement: i32| name(OperandPart::Outer).unwrap_or_else(|| displacement.to_string());
     match ea {
         EffectiveAddress::DataDirect(n) => format!("d{n}"),
         EffectiveAddress::AddressDirect(n) => {
@@ -322,14 +212,17 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             }
         }
         EffectiveAddress::AbsoluteShort(addr) => format!("(${addr:04X}).w"),
-        EffectiveAddress::AbsoluteLong(addr) => format!("${addr:08X}"),
-        EffectiveAddress::PcDisplacement(disp) => format!("({disp},pc)"),
+        EffectiveAddress::AbsoluteLong(addr) => {
+            name(OperandPart::Main).unwrap_or_else(|| format!("${addr:08X}"))
+        }
+        EffectiveAddress::PcDisplacement(disp) => format!("({},pc)", named_or(i32::from(*disp))),
         EffectiveAddress::PcIndex {
             index_reg,
             index_size,
             scale,
             displacement,
         } => {
+            let displacement = named_or(i32::from(*displacement));
             let idx = index_reg.to_string();
             let sz = index_size.suffix();
             if *scale > 1 {
@@ -339,7 +232,9 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             }
         }
         EffectiveAddress::Immediate(val) => {
-            if *val <= 0xFF {
+            if let Some(name) = name(OperandPart::Main) {
+                format!("#{name}")
+            } else if *val <= 0xFF {
                 format!("#${val:02X}")
             } else if *val <= 0xFFFF {
                 format!("#${val:04X}")
@@ -357,6 +252,7 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
+            let base_disp = named_or(*base_disp);
             let base = format_an_base(*reg, *base_suppressed);
             let index = format_index_opt(index_reg, index_size, scale);
             format!("({base_disp},{base}{index})")
@@ -370,6 +266,8 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
+            let base_disp = named_or(*base_disp);
+            let outer_disp = outer_named_or(*outer_disp);
             let base = format_an_base(*reg, *base_suppressed);
             let index = format_index_opt(index_reg, index_size, scale);
             format!("([{base_disp},{base}]{index},{outer_disp})")
@@ -383,6 +281,8 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
+            let base_disp = named_or(*base_disp);
+            let outer_disp = outer_named_or(*outer_disp);
             let base = format_an_base(*reg, *base_suppressed);
             let index = format_index_opt(index_reg, index_size, scale);
             format!("([{base_disp},{base}{index}],{outer_disp})")
@@ -394,6 +294,7 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
+            let base_disp = named_or(*base_disp);
             let base = format_pc_base(*base_suppressed);
             let index = format_index_opt(index_reg, index_size, scale);
             format!("({base_disp},{base}{index})")
@@ -406,6 +307,8 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
+            let base_disp = named_or(*base_disp);
+            let outer_disp = outer_named_or(*outer_disp);
             let base = format_pc_base(*base_suppressed);
             let index = format_index_opt(index_reg, index_size, scale);
             format!("([{base_disp},{base}]{index},{outer_disp})")
@@ -418,6 +321,8 @@ fn format_ea(ea: &EffectiveAddress) -> String {
             index_size,
             scale,
         } => {
+            let base_disp = named_or(*base_disp);
+            let outer_disp = outer_named_or(*outer_disp);
             let base = format_pc_base(*base_suppressed);
             let index = format_index_opt(index_reg, index_size, scale);
             format!("([{base_disp},{base}{index}],{outer_disp})")
@@ -554,6 +459,7 @@ mod tests {
             mnemonic,
             size,
             condition: None,
+            extension_offsets: vec![None; operands.len()],
             operands,
             cpu_required: CpuVariant::M68000,
         }
@@ -616,33 +522,63 @@ mod tests {
     }
 
     #[test]
-    fn format_branch_with_resolver() {
-        use crate::symbols::resolver::AutoLabelResolver;
-
-        let mut inst = make_inst(
-            Mnemonic::Bcc,
-            Some(Size::Byte),
-            vec![Operand::Displacement8(6)],
-        );
-        inst.condition = Some(Condition::Eq);
-        // address=0, target = 0 + 2 + 6 = 8
-        let resolver = AutoLabelResolver::from_targets(vec![8]);
-        let fmt =
-            format_instruction_with_resolver(&inst, &FormatOptions::default(), Some(&resolver));
-        assert_eq!(fmt.mnemonic, "beq");
-        assert_eq!(fmt.operands, "loc_0008");
+    fn names_replace_addresses() {
+        let text = |operand: Operand, name: Option<&str>| {
+            let inst = make_inst(Mnemonic::Jsr, None, vec![operand]);
+            let names = |_, part| {
+                name.filter(|_| part == OperandPart::Main)
+                    .map(str::to_string)
+            };
+            format_instruction_with_names(&inst, &FormatOptions::default(), &names).operands
+        };
+        let suppressed_index = EffectiveAddress::PcBaseDisplacement {
+            base_suppressed: false,
+            base_disp: 6,
+            index_reg: None,
+            index_size: None,
+            scale: 1,
+        };
+        let cases = [
+            // The instruction is at 0, so the target is 0 + 2 + 6
+            (Operand::Displacement8(6), "$00000008", "x"),
+            (Operand::Displacement16(6), "$00000008", "x"),
+            (Operand::Displacement32(6), "$00000008", "x"),
+            (
+                Operand::Ea(EffectiveAddress::AbsoluteLong(6)),
+                "$00000006",
+                "x",
+            ),
+            (Operand::Ea(EffectiveAddress::Immediate(6)), "#$06", "#x"),
+            (
+                Operand::Ea(EffectiveAddress::PcDisplacement(6)),
+                "(6,pc)",
+                "(x,pc)",
+            ),
+            (Operand::Ea(suppressed_index), "(6,pc)", "(x,pc)"),
+        ];
+        for (operand, plain, named) in cases {
+            assert_eq!(text(operand.clone(), None), plain);
+            assert_eq!(text(operand, Some("x")), named);
+        }
     }
 
     #[test]
-    fn format_branch_without_resolver_unchanged() {
-        let mut inst = make_inst(
-            Mnemonic::Bcc,
-            Some(Size::Byte),
-            vec![Operand::Displacement8(6)],
-        );
-        inst.condition = Some(Condition::Eq);
-        let fmt = format_instruction_with_resolver(&inst, &FormatOptions::default(), None);
-        assert_eq!(fmt.operands, "$00000008");
+    fn indirect_operands_have_two_names() {
+        let operand = EffectiveAddress::AddressMemoryIndirectPre {
+            reg: 0,
+            base_suppressed: false,
+            base_disp: 2,
+            outer_disp: 4,
+            index_reg: None,
+            index_size: None,
+            scale: 1,
+        };
+        let inst = make_inst(Mnemonic::Jsr, None, vec![Operand::Ea(operand)]);
+        let names = |_, part| Some(format!("{part:?}"));
+        let named = format_instruction_with_names(&inst, &FormatOptions::default(), &names);
+        assert_eq!(named.operands, "([Main,a0],Outer)");
+        let plain = format_instruction(&inst, &FormatOptions::default());
+        assert_eq!(plain.operands, "([2,a0],4)");
     }
 
     #[test]

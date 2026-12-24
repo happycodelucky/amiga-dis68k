@@ -28,10 +28,12 @@ crates/dis68k/src/
   symbols/          — name resolution
     amiga.rs        — LVO tables, in `.fd` file order
     exec_base.rs    — tracks when A6 is known to hold ExecBase
-    labels.rs       — branch target labels
+    labels.rs       — names for every location referred to
+    references.rs   — what operands and relocated pointers refer to
     resolver.rs     — SymbolResolver trait and implementations
   output/           — text formatting
     formatter.rs    — Instruction → Motorola syntax
+    layout.rs       — divides each hunk into lines
     listing.rs      — full listing generator
 
 crates/dis68k-cli/src/
