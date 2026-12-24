@@ -29,7 +29,7 @@ Sizes: S is under about 50 lines, M is one module, L spans several modules.
 Do this first. The LVO errors survived because the table and its tests came from the same wrong document.
 
 - [x] **T0.1 Opcode legality sweep (M).** Add a test that checks all 65,536 first words against an independent legality table (mask, match, allowed EA classes). *Done when:* it runs in `cargo test`, with today's failures listed as known and the list shrinking to zero in M1.
-- [ ] **T0.2 Snapshot tests (S).** Nothing in the test suite reads `tests/fixtures/`. Add full-listing snapshots for the fixtures and for small hand-built hunk files.
+- [x] **T0.2 Snapshot tests (S).** Nothing in the test suite reads `tests/fixtures/`. Add full-listing snapshots for the fixtures and for small hand-built hunk files.
 - [ ] **T0.3 External cross-check (M).** Compare decoded text and length with an independent tool (vasm, Musashi or Capstone) for each CPU. Needs a tool installed; keep it optional locally and run it in CI.
 - [ ] **T0.4 Replace the fixtures (S).** `test_startup.exe` is malformed: its code size includes the `HUNK_END` word, so the listing ends with a bogus `ori.b #$F2,d0`. `test_multi_hunk.exe` is DMS, a third-party 1989-93 program; confirm it may be redistributed or replace it with a program built from our own source.
 - [x] **T0.5 CI (S).** Add clippy with warnings denied (11 library warnings today), `cargo fmt --check`, and a `wasm32-unknown-unknown` build of the library.
@@ -62,11 +62,11 @@ These produce incorrect results today. All were reproduced except where marked *
 - [x] **T1.16 68000 scale bits (S)** *(by reading)*. In 68000/68010 mode the scale field is still printed as `*2`, `*4` or `*8`.
 
 ### Output (`output/`)
-- [ ] **T1.17 Data bytes dropped after strings (S).** The byte after an odd-length string is skipped even when it is not zero.
+- [x] **T1.17 Data bytes dropped after strings (S).** The byte after an odd-length string is skipped even when it is not zero.
 - [x] **T1.18 Invalid `dc.w #$F200` (S).** Data directives must not carry `#`.
 - [x] **T1.19 Bit field width 32 prints as 0 (S).** `bftst d0{0:0}` should be `{0:32}`.
 - [x] **T1.20 `PACK`/`UNPK` adjustment (S).** `$FFF0` prints as `$FFFFFFF0`.
-- [ ] **T1.21 Broken pipe panic (S).** `dis68k file | head` panics. Write through a locked handle and exit quietly on `BrokenPipe`.
+- [x] **T1.21 Broken pipe panic (S).** `dis68k file | head` panics. Write through a locked handle and exit quietly on `BrokenPipe`.
 
 ## M2: Labels, relocations and cross-references
 

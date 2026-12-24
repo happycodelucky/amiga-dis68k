@@ -378,13 +378,22 @@ fn format_data_section(
         // Check for ASCII string run (at least 4 printable chars ending in null)
         if let Some(str_end) = detect_string(data, offset) {
             let s = String::from_utf8_lossy(&data[offset..str_end]);
-            let text = format_data_line(offset as u32, "dc.b", &format!("\"{s}\",0"), options);
-            push_line(lines, line_num, options, text);
-            offset = str_end + 1; // skip the null terminator
-                                  // Align to even boundary
-            if !offset.is_multiple_of(2) && offset < data.len() {
-                offset += 1;
+            // Show a zero byte that pads the string to an even length. Any
+            // other value there is real data and gets its own line.
+            let mut next = str_end + 1;
+            let mut padding = "";
+            if next % 2 != 0 && data.get(next) == Some(&0) {
+                next += 1;
+                padding = ",0";
             }
+            let text = format_data_line(
+                offset as u32,
+                "dc.b",
+                &format!("\"{s}\",0{padding}"),
+                options,
+            );
+            push_line(lines, line_num, options, text);
+            offset = next;
             continue;
         }
 

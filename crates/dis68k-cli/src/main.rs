@@ -1,4 +1,6 @@
 use clap::Parser;
+use std::fmt::Write as _;
+use std::io::Write as _;
 use std::process;
 
 /// Amiga 68k hunk executable disassembler
@@ -65,7 +67,7 @@ fn main() {
     }
 
     if cli.hunk_info {
-        print_hunk_info(&hunk_file, &cli);
+        print_to_stdout(&hunk_info(&hunk_file, &cli));
         return;
     }
 
@@ -107,22 +109,43 @@ fn main() {
             process::exit(1);
         }
     } else {
-        print!("{output_text}");
+        print_to_stdout(&output_text);
     }
 }
 
-fn print_hunk_info(hunk_file: &dis68k::HunkFile, cli: &Cli) {
-    println!("Amiga Hunk Executable: {}", cli.input);
-    println!(
+/// Write to stdout, stopping quietly if the reader has gone away.
+///
+/// `print!` panics in that case, for example with `dis68k file | head`.
+fn print_to_stdout(text: &str) {
+    let mut stdout = std::io::stdout().lock();
+    let result = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush());
+    match result {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("Error writing output: {e}");
+            process::exit(1);
+        }
+        _ => {}
+    }
+}
+
+/// Describe the hunk structure of a file.
+fn hunk_info(hunk_file: &dis68k::HunkFile, cli: &Cli) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "Amiga Hunk Executable: {}", cli.input);
+    let _ = writeln!(
+        out,
         "Hunks: {} (first: {}, last: {})",
         hunk_file.hunks.len(),
         hunk_file.first_hunk,
         hunk_file.last_hunk
     );
-    println!();
+    out.push('\n');
 
     for hunk in &hunk_file.hunks {
-        println!(
+        let _ = writeln!(
+            out,
             "  Hunk {:2}: {:<16} mem={:<6} alloc={:>6} bytes  data={:>6} bytes",
             hunk.index,
             hunk.hunk_type,
@@ -132,7 +155,7 @@ fn print_hunk_info(hunk_file: &dis68k::HunkFile, cli: &Cli) {
         );
 
         if let Some(name) = &hunk.name {
-            println!("           name: \"{}\"", name);
+            let _ = writeln!(out, "           name: \"{}\"", name);
         }
 
         if !hunk.relocations.is_empty() {
@@ -142,7 +165,8 @@ fn print_hunk_info(hunk_file: &dis68k::HunkFile, cli: &Cli) {
                 .iter()
                 .map(|r| format!("hunk_{}", r.target_hunk))
                 .collect();
-            println!(
+            let _ = writeln!(
+                out,
                 "           relocations: {} entries -> [{}]",
                 total_relocs,
                 targets.join(", ")
@@ -150,16 +174,18 @@ fn print_hunk_info(hunk_file: &dis68k::HunkFile, cli: &Cli) {
         }
 
         if !hunk.symbols.is_empty() {
-            println!("           symbols: {}", hunk.symbols.len());
+            let _ = writeln!(out, "           symbols: {}", hunk.symbols.len());
             if cli.verbose {
                 for sym in &hunk.symbols {
-                    println!("             0x{:08X}  {}", sym.value, sym.name);
+                    let _ = writeln!(out, "             0x{:08X}  {}", sym.value, sym.name);
                 }
             }
         }
 
         if hunk.debug_data.is_some() {
-            println!("           debug data: present");
+            let _ = writeln!(out, "           debug data: present");
         }
     }
+
+    out
 }
