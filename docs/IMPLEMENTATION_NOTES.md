@@ -10,7 +10,7 @@ The parser uses a custom `Cursor<'a>` struct over `&[u8]` rather than `std::io::
 
 ### Hunk Type Masking
 
-The hunk type word carries memory flags in the upper bits. Always mask with `& 0x3FFFFFFF` before comparing to hunk type constants. The `HunkType::from_raw()` method handles this.
+The hunk type word carries memory flags in the upper bits. Bit 30 is chip, bit 31 is fast, and bit 29 is an advisory flag. Always mask with `& 0x1FFFFFFF` (`hunk_ids::ID_MASK`) before comparing to hunk type constants. The `HunkType::from_raw()` method handles this.
 
 ```
 Raw word: 0x400003E9  (HUNK_CODE with CHIP memory flag)
@@ -21,9 +21,19 @@ Masked:   0x000003E9  (HUNK_CODE)
 
 RELOC32SHORT uses 16-bit values for count, target hunk, and offsets. After the terminating zero count, the data must be padded to a longword (4-byte) boundary. The parser calls `cursor.align_to_longword()` after processing.
 
+### Quirks of Executables
+
+Some IDs mean something different in an executable than in an object file, and real files break the documented layout:
+
+- `0x3F7` (DREL32) means RELOC32SHORT. The V37 loader used the wrong number and linkers followed.
+- `0x3FD` (RELRELOC32) uses 16-bit fields, like RELOC32SHORT. This follows amitools; the hunk format wiki gives this ID to ABSRELOC16 instead.
+- `HUNK_END` may be missing. The next CODE, DATA or BSS starts a new hunk.
+- The header's table size can exceed the number of size entries. Read `last - first + 1`.
+- Unknown types are skipped as if they were HUNK_DEBUG when bit 29 is set or the ID is above `0x3FE`. Anything else is an error.
+
 ### Hunk Metadata Attachment
 
-The file interleaves content hunks (CODE/DATA/BSS) with metadata hunks (RELOC32, SYMBOL, DEBUG). Metadata always attaches to the most recently parsed content hunk. The parser uses `hunks.last_mut()` for this. Order within the file is:
+The file interleaves content hunks (CODE/DATA/BSS) with metadata hunks (RELOC32, SYMBOL, DEBUG). Metadata attaches to the most recently parsed content hunk, except HUNK_NAME, which normally comes before the hunk it names. The parser uses `hunks.last_mut()` for this. Order within the file is:
 
 ```
 HUNK_CODE (or DATA or BSS)
@@ -35,7 +45,7 @@ HUNK_END
 
 ### HUNK_EXT Skipping
 
-HUNK_EXT entries have a different structure from HUNK_SYMBOL — the upper 8 bits of the name-length word encode an entry type that determines what follows. Types < 128 are definitions (name + value), types >= 128 are references (name + count + offsets). The common symbol types (130, 137) add an extra size word. The parser currently skips HUNK_EXT entirely; Phase 3 will parse it.
+HUNK_EXT entries have a different structure from HUNK_SYMBOL — the upper 8 bits of the name-length word encode an entry type that determines what follows. Types < 128 are definitions (name + value), types >= 128 are references (name + count + offsets). The common symbol types (130, 137) add an extra size word. The parser skips HUNK_EXT entirely.
 
 ## 68k Instruction Decoder
 
@@ -104,11 +114,13 @@ The formatter handles this by detecting predecrement mode and reversing the bits
 
 ### A-Line and F-Line Traps
 
-Groups 0xA and 0xF are reserved for A-line traps (used by Amiga for system calls via the exception mechanism) and F-line coprocessor instructions (FPU on 68020+). Both currently emit `dc.w` since they require Phase 3 (symbol resolution) and Phase 4 (FPU) respectively.
+Groups 0xA and 0xF are reserved for A-line traps (used by Amiga for system calls via the exception mechanism) and F-line coprocessor instructions (FPU on 68020+). F-line words are emitted as `dc.w` until FPU support exists.
 
 ### Unknown Opcodes
 
-When the decoder can't match an opcode, it returns the word as `Mnemonic::Dc` (data constant) with `Size::Word`. The listing generator also handles `DecodeError` by emitting `dc.w` and advancing 2 bytes, ensuring the decoder never gets stuck.
+Each instruction passes `decode_ea()` the set of addressing modes it accepts (`EaClass`). Other modes are rejected before any extension word is read.
+
+When the decoder can't match an opcode, it returns the word as `Mnemonic::Dc` (data constant) with `Size::Word`. The listing generator also handles `DecodeError` by emitting `dc.w` and advancing 2 bytes, ensuring the decoder never gets stuck. A `dc.w` always covers exactly 2 bytes, so no bytes disappear from the listing.
 
 ## Formatter
 
@@ -122,7 +134,7 @@ Motorola syntax uses `$` as the hex prefix (not `0x`). Immediate values use `#$X
 
 ### Branch Targets as Absolute Addresses
 
-Branch displacements are displayed as absolute target addresses (e.g., `beq $0000001A`) rather than as relative offsets. This is more readable for the user. Once symbol resolution is added (Phase 3), these will be replaced with labels like `beq loc_001A`.
+Branch displacements are displayed as absolute target addresses (e.g., `beq $0000001A`) rather than as relative offsets. With symbols enabled, targets inside the hunk get labels such as `loc_001A`.
 
 ## Testing Strategy
 
@@ -136,31 +148,21 @@ Example: `JSR (-552,A6)` = `0x4EAE 0xFDD8`
 - `0x4EAE`: opcode word for JSR with EA mode=5 (address displacement), reg=6 (A6)
 - `0xFDD8`: displacement -552 as signed 16-bit = 0xFDD8
 
-### Test Fixture
+### Opcode Sweep
 
-`tests/fixtures/test_startup.exe` is a 64-byte synthetic binary created by a Python script (not a real Amiga compiler). It contains a single CODE hunk with a typical Amiga startup sequence:
+`tests/opcode_sweep.rs` decodes all 65,536 first words for the 68000 and 68020 and compares legality, mnemonic and length with a table written separately from the decoder. Keep it independent: correct it from the manual, never from the decoder's output.
 
-```asm
-movea.l ($0004).w,a6    ; load ExecBase
-lea     (dosName,pc),a1 ; library name
-moveq   #0,d0           ; any version
-jsr     (-552,a6)       ; _LVOOpenLibrary
-movea.l d0,a3           ; save base
-tst.l   d0              ; check success
-beq.w   .fail           ; branch if null
-rts                     ; success return
-moveq   #-1,d0          ; error code
-rts                     ; error return
-```
+### Fixtures and Snapshots
 
-For testing with real Amiga binaries, place `.exe` files in `tests/fixtures/` and use `include_bytes!` in integration tests.
+`tests/snapshots.rs` builds `test_startup.exe` and `test_sample.exe` from commented opcode words and compares their full listings with `tests/snapshots/`.
 
 ## Known Limitations
 
-1. **HUNK_EXT not parsed** — External references are skipped. Needed for object files and linked executables with unresolved symbols.
-2. **No symbol resolution** — `jsr (-552,a6)` is not annotated as `_LVOOpenLibrary`. Phase 3 will add this.
-3. **No auto-labels** — Branch targets show as absolute addresses, not labels. Phase 3.
-4. **68000 only** — 68020+ instructions (bit fields, 32-bit mul/div, full extension words) are decoded as `dc.w`. Phase 4.
-5. **No FPU** — 68881/68882/68040 FPU instructions (F-line opcodes) are not decoded. Phase 4.
-6. **No flow analysis** — The disassembler is linear (walks bytes sequentially). It doesn't follow jump targets or detect function boundaries. Phase 5.
-7. **Relocation sites not annotated** — Data at relocation offsets should be shown as cross-hunk references. Phase 3.
+See [TASKS.md](TASKS.md). The largest are:
+
+1. **No flow analysis.** The disassembler walks bytes in order, so data inside code hunks is printed as instructions.
+2. **Only exec calls are named,** and only where A6 was visibly loaded from address 4.
+3. **Code relocations are ignored.** Absolute operands print as raw numbers.
+4. **Missing 68010/68020 instructions,** including the long multiply and divide forms and `MOVEC`.
+5. **No FPU, MMU or 68040/68060 instructions.**
+6. **HUNK_EXT is skipped.**

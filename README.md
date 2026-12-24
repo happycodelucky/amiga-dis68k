@@ -24,7 +24,7 @@ A Rust-based disassembler for Commodore Amiga 68k executable files (hunk format)
 
 ## Project Structure
 
-```
+```text
 dis68k/
   Cargo.toml                    # Workspace root
   crates/
@@ -44,6 +44,11 @@ dis68k/
         output/                 # Disassembly output formatting
           formatter.rs          # Instruction → Motorola syntax text
           listing.rs            # Full listing generator (walks hunks, formats output)
+        symbols/                # Name resolution
+          amiga.rs              # LVO tables
+          exec_base.rs          # Tracks when A6 is known to hold ExecBase
+          labels.rs             # Branch target labels
+          resolver.rs           # SymbolResolver trait and implementations
     dis68k-cli/                 # CLI binary
       src/
         main.rs                 # clap argument parsing, file I/O, output
@@ -53,8 +58,8 @@ dis68k/
       m68k-instruction-set.md   # 68k instruction encoding reference
       amiga-system-symbols.md   # Amiga OS LVO tables (exec, dos, etc.)
   tests/
-    fixtures/
-      test_startup.exe          # Synthetic 64-byte test binary
+    fixtures/                   # Executables, most built by crates/dis68k/tests/snapshots.rs
+    snapshots/                  # Expected listings
 ```
 
 ## Building
@@ -67,7 +72,7 @@ The binary is produced at `target/release/dis68k`.
 
 ## Usage
 
-```
+```text
 dis68k [OPTIONS] <input-file>
 
 Arguments:
@@ -95,25 +100,32 @@ Disassemble a binary:
 dis68k program.exe
 ```
 
-Output:
+Output (from `tests/fixtures/test_startup.exe`):
 
-```
+```text
     1  ; Amiga Hunk Executable Disassembly
     2  ; Hunks: 1
     3
     4
-    5  ; ──── SECTION hunk_0, CODE (hunk 0, 32 bytes, mem=ANY) ────
+    5  ; ──── SECTION hunk_0, CODE (hunk 0, 40 bytes, mem=ANY) ────
     6
     7  00000000  2C780004              movea.l  ($0004).w,a6
-    8  00000004  43FA0014              lea.l    (20,pc),a1
+    8  00000004  43FA0016              lea.l    (22,pc),a1
     9  00000008  7000                  moveq    #0,d0
-   10  0000000A  4EAEFDD8              jsr      (-552,a6)
+   10  0000000A  4EAEFDD8              jsr      (-552,a6)  ; _LVOOpenLibrary
    11  0000000E  2640                  movea.l  d0,a3
    12  00000010  4A80                  tst.l    d0
-   13  00000012  67000006              beq      $0000001A
+   13  00000012  67000004              beq      loc_0018
    14  00000016  4E75                  rts
-   15  00000018  70FF                  moveq    #-1,d0
-   16  0000001A  4E75                  rts
+   15  loc_0018:
+   16  00000018  70FF                  moveq    #-1,d0
+   17  0000001A  4E75                  rts
+   18  0000001C  646F                  bcc      $0000008D
+   19  0000001E  732E                  dc.w     $732E
+   20  00000020  6C69                  bge      $0000008B
+   21  00000022  6272                  bhi      $00000096
+   22  00000024  6172                  bsr      $00000098
+   23  00000026  7900                  dc.w     $7900
 ```
 
 Inspect hunk structure without disassembly:
@@ -122,7 +134,7 @@ Inspect hunk structure without disassembly:
 dis68k --hunk-info program.exe
 ```
 
-```
+```text
 Amiga Hunk Executable: program.exe
 Hunks: 3 (first: 0, last: 2)
 
@@ -139,13 +151,13 @@ Hunks: 3 (first: 0, last: 2)
 cargo test
 ```
 
-102 tests covering the hunk parser, instruction decoder (68000 + 68020 extensions), formatter, and symbol resolution.
+The suite checks every possible opcode word against a separate table of legal instructions, and compares full listings with the files in `tests/snapshots/`. After an intended output change, run `UPDATE_SNAPSHOTS=1 cargo test --test snapshots` and review the diff.
 
 ## Library Usage
 
 The `dis68k` crate can be used independently of the CLI. All input is via `&[u8]` — no filesystem access in the library.
 
-```rust
+```rust,no_run
 use dis68k::{parse_hunk_file, decode_instruction, CpuVariant};
 
 // Parse a hunk file
@@ -159,7 +171,7 @@ assert_eq!(inst.mnemonic, dis68k::Mnemonic::Rts);
 
 // Generate a full listing
 let options = dis68k::ListingOptions::default();
-let listing = dis68k::generate_listing(&hunk_file, &options);
+let listing = dis68k::generate_listing(&hunk_file, &options, None);
 for line in &listing {
     println!("{}", line.text);
 }
@@ -172,9 +184,13 @@ for line in &listing {
 | 1. Hunk Parser | Done | Parse all common hunk types, relocations, symbols |
 | 2. 68000 Decoder | Done | All core MC68000 instructions, 14 addressing modes |
 | 2b. Formatter/Listing | Done | Motorola syntax, listing with addresses/hex/line numbers |
-| 3. Symbol Resolution | Done | Amiga OS LVO tables, auto-labels, relocation comments |
-| 4. 68020+ Extensions | In Progress | CPU filtering, extended addressing, bit fields (Steps 1-3 done) |
+| 3. Symbol Resolution | Partial | Exec call names, branch labels, relocation comments in data |
+| 4. 68020+ Extensions | In Progress | Extended addressing, bit fields, CAS, PACK/UNPK. Long multiply/divide, MOVEC and others are missing |
 | 5. Advanced Analysis | Planned | Library base tracking, function detection, cross-refs |
+
+`--cpu 68030`, `68040` and `68060` are accepted but decode the same instructions as `68020`. FPU, MMU and cache instructions are printed as `dc.w`.
+
+See [docs/TASKS.md](docs/TASKS.md) for the detailed plan and known gaps.
 
 ## Architecture
 
@@ -183,7 +199,7 @@ The library separates concerns into four independent modules:
 - **hunk** — Binary format parsing. Knows nothing about 68k instructions.
 - **m68k** — Instruction decoding. Knows nothing about Amiga file formats.
 - **output** — Text formatting. Converts structured data to display strings.
-- **symbols** (planned) — Name resolution. Maps addresses/offsets to human-readable names.
+- **symbols** — Name resolution. Maps addresses/offsets to human-readable names.
 
 The CLI is a thin wrapper that reads files and calls the library. This separation means the library can be reused in a WASM-based web disassembler, a GUI application, or as part of a larger analysis toolchain.
 
@@ -193,7 +209,7 @@ Detailed technical references are in `docs/research/`:
 
 - **amiga-hunk-format.md** — Complete hunk file format specification with all type IDs, relocation structures, symbol table encoding, overlay hunks, and memory flags
 - **m68k-instruction-set.md** — 68k instruction encoding reference covering opcode grouping (bits 15-12), all 14 EA modes, extension word formats, condition codes, register set, and CPU variant differences (68000-68060)
-- **amiga-system-symbols.md** — Amiga OS Library Vector Offset (LVO) tables for exec.library (~120 entries), dos.library (~60), intuition.library (~50), and graphics.library (~40)
+- **amiga-system-symbols.md** — Amiga OS Library Vector Offset (LVO) tables for exec, dos, intuition and graphics.library
 
 ## References
 
