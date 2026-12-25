@@ -275,6 +275,16 @@ pub struct Hunk {
     pub debug_data: Option<Vec<u8>>,
 }
 
+impl Hunk {
+    /// Whether a field of `width` bytes at `offset` is inside this hunk. Memory
+    /// that is reserved but not stored counts too.
+    pub(crate) fn has_field(&self, offset: u32, width: u8) -> bool {
+        let size = self.data.len().max(self.alloc_size as usize);
+        // The sum may not fit in the 32-bit `usize` of WebAssembly
+        u64::from(offset) + u64::from(width) <= size as u64
+    }
+}
+
 /// Something wrong or unusual in a file that could still be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HunkWarning {

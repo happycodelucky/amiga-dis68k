@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::hunk::types::{Hunk, RelocationKind};
 use crate::m68k::addressing::EffectiveAddress;
-use crate::m68k::instruction::{Instruction, Operand, Size};
+use crate::m68k::instruction::{Instruction, Mnemonic, Operand, Size};
 use crate::output::formatter::OperandPart;
 
 /// A location in a loaded program: a byte offset within one hunk.
@@ -99,16 +99,15 @@ pub(crate) struct Relocations {
 
 impl Relocations {
     pub fn from_hunk(hunk: &Hunk) -> Self {
-        // Memory that is reserved but not stored can be relocated too
-        let size = hunk.data.len().max(hunk.alloc_size as usize);
         let mut sites = BTreeMap::new();
         let mut add = |base, kind, width: u8, offsets: &[u32]| {
-            let width = u32::from(width);
-            let site = Site { base, kind, width };
+            let site = Site {
+                base,
+                kind,
+                width: width.into(),
+            };
             // The parser has already warned about offsets outside the hunk
-            let inside = offsets
-                .iter()
-                .filter(|&&at| at as usize + width as usize <= size);
+            let inside = offsets.iter().filter(|&&at| hunk.has_field(at, width));
             sites.extend(inside.map(|&at| (at, site)));
         };
         for reloc in &hunk.relocations {
@@ -162,10 +161,11 @@ impl Relocations {
         self.sites.range(offset + 1..).next().map(|(&site, _)| site)
     }
 
-    /// Whether any of the `len` bytes at `offset` is relocated.
+    /// Whether any of the `len` bytes at `offset` is relocated. The offset can
+    /// be far outside the hunk.
     pub fn overlap(&self, offset: u32, len: u32) -> bool {
         let first = offset.saturating_sub(3);
-        let mut near = self.sites.range(first..offset + len);
+        let mut near = self.sites.range(first..offset.saturating_add(len));
         near.any(|(&at, site)| at + site.width > offset)
     }
 
@@ -180,6 +180,11 @@ impl Relocations {
     pub fn is_data_relative(&self, inst: &Instruction, index: usize) -> bool {
         self.operand_site(inst, index)
             .is_some_and(|site| site.kind == RelocationKind::DataRelative)
+    }
+
+    /// Whether the number in an operand is relocated.
+    pub fn is_relocated(&self, inst: &Instruction, index: usize) -> bool {
+        self.operand_site(inst, index).is_some()
     }
 
     fn operand_site(&self, inst: &Instruction, index: usize) -> Option<Site> {
@@ -279,6 +284,13 @@ pub(crate) fn operand_target<'a>(
                     Some(target.moved(pc - i64::from(field.at)))
                 }
                 (None, RelocationKind::Absolute | RelocationKind::DataRelative) => Some(target),
+                // Such an operand cannot use a distance from itself. The symbol
+                // is a number, and the type only says that the field is short
+                (None, RelocationKind::PcRelative)
+                    if site.width < 4 && matches!(site.base, SiteBase::External(_)) =>
+                {
+                    Some(target)
+                }
                 // The operand does not form an address in a known hunk
                 _ => None,
             };
@@ -378,9 +390,14 @@ fn field_place(inst: &Instruction, index: usize, part: OperandPart) -> Option<(u
             return is_main.then_some((at + 1, 1));
         }
         EffectiveAddress::Immediate(_) => {
+            let is_byte = matches!(
+                inst.mnemonic,
+                Mnemonic::Btst | Mnemonic::Bchg | Mnemonic::Bclr | Mnemonic::Bset | Mnemonic::Callm
+            );
             return is_main.then_some(match inst.size {
                 Some(Size::Long) => (at, 4),
                 Some(Size::Byte) => (at + 1, 1),
+                None if is_byte => (at + 1, 1),
                 _ => (at, 2),
             });
         }

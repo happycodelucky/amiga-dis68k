@@ -23,6 +23,10 @@ mod ext_ids {
     pub const FIRST_REFERENCE: u8 = 128;
 }
 
+/// How many bytes of names a HUNK_INDEX can use in total, for each byte of its
+/// own size. A field that uses a name takes at least 6 bytes.
+const NAME_BYTES_PER_INDEX_BYTE: usize = 64;
+
 /// Parse an object file or a link library into its units.
 ///
 /// Each unit is like a small program: [`disassemble`](crate::disassemble) and
@@ -309,16 +313,27 @@ fn parse_library(
     let mut cursor = Cursor::new(index);
     let names_size = usize::from(cursor.read_u16_be()?);
     let names = cursor.read_bytes(names_size)?;
-    let name_at = |offset: u16| {
+    // Fields can share a name. Many copies of a long one could make a small
+    // file very large
+    let mut name_bytes_left = index.len().saturating_mul(NAME_BYTES_PER_INDEX_BYTE);
+    let mut name_at = |offset: u16| {
         let rest = names.get(usize::from(offset)..).unwrap_or_default();
         let length = rest.iter().position(|&byte| byte == 0);
-        String::from_utf8_lossy(&rest[..length.unwrap_or(rest.len())]).into_owned()
+        let name = &rest[..length.unwrap_or(rest.len())];
+        name_bytes_left =
+            name_bytes_left
+                .checked_sub(name.len())
+                .ok_or(HunkError::InvalidValue {
+                    context: "name that HUNK_INDEX repeats too often",
+                    value: offset.into(),
+                })?;
+        Ok(String::from_utf8_lossy(name).into_owned())
     };
 
     let mut bytes_left = body.len() - start;
     // The last word can be padding
     while cursor.remaining() > 2 {
-        let name = name_at(cursor.read_u16_be()?);
+        let name = name_at(cursor.read_u16_be()?)?;
         let offset = longs_to_bytes(cursor.read_u16_be()?.into());
         let count = usize::from(cursor.read_u16_be()?);
         let mut hunks = Cursor::new(body);
@@ -335,7 +350,7 @@ fn parse_library(
             })?;
 
         for hunk in &mut unit.hunks {
-            let name = name_at(cursor.read_u16_be()?);
+            let name = name_at(cursor.read_u16_be()?)?;
             if hunk.name.is_none() && !name.is_empty() {
                 hunk.name = Some(name);
             }
@@ -346,7 +361,7 @@ fn parse_library(
             cursor.skip(references * 2)?;
             // The hunk leaves its definitions to the index
             for _ in 0..cursor.read_u16_be()? {
-                let name = name_at(cursor.read_u16_be()?);
+                let name = name_at(cursor.read_u16_be()?)?;
                 let low = u32::from(cursor.read_u16_be()?);
                 let packed = cursor.read_u16_be()?;
                 // Bit 6 is the sign, and the high byte is bits 23-16

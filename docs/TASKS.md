@@ -26,6 +26,7 @@ Sizes: S is under about 50 lines, M is one module and L spans several.
 - [ ] T5.2 Round-trip test (M). Disassemble, assemble with vasm, and compare bytes for every fixture. Needs T5.1. No other check covers as much.
 - [ ] T5.4 Release (S). Licence file, crate metadata, API docs, changelog and prebuilt binaries.
 - [ ] Check object files and libraries against real ones (S), such as `amiga.lib` or the output of an Amiga compiler.
+- [ ] External symbols in a `movem` register list and in FPU immediates such as `fmove.s #_x,fp0` (S). An instruction with one prints as data.
 - [ ] Overlay executables, which currently stop at the overlay hunk.
 - [ ] `HUNK_DEBUG` line information. Only the last debug block per hunk is kept today.
 - [ ] WASM front end.
@@ -118,6 +119,15 @@ Encodings with reserved bits set print as data, and so does `MOVEC` with a contr
 - [x] T6.5 Object files and link libraries, with `HUNK_EXT` and every relocation type.
 - [x] T6.6 Names for external symbols in operands and data, and library calls through variables such as `_DOSBase`.
 - [x] T6.7 `--unit`, and units in `--hunk-info` and JSON.
+- [x] T6.8 Fixes from the review of M6:
+  - [x] No crash on a load near the end of the 32-bit address range.
+  - [x] A limit on names that a HUNK_INDEX repeats, so a small library cannot fill memory.
+  - [x] The range check of relocations works where `usize` has 32 bits (WebAssembly).
+  - [x] Symbols in bit numbers, `link`, `movep`, `stop`, `rtd`, `pack` and `unpk` no longer turn code into data.
+  - [x] References of type 131 on operands such as `(d16,An)` keep their name.
+  - [x] A relocated source no longer hides the register or variable that is the destination.
+  - [x] `fmovem`, `fsave`, `psave` and `move16` overwrite every byte they write when values are tracked.
+  - [x] Exported variables count as changed by other units.
 
 ## Sources
 

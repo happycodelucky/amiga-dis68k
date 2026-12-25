@@ -58,6 +58,7 @@ The top 8 bits of each name-length word are an entry type. Types below 128 are d
 - In a HUNK_LIB the hunks hold only references. The names of units and everything they define come from HUNK_INDEX.
 - A name that is in both HUNK_SYMBOL and HUNK_EXT is listed once.
 - An index in which units overlap is an error. Otherwise a small file could make the parser copy the same hunks thousands of times.
+- The names taken from an index can be at most 64 times its size in total, because fields can share a name.
 
 [amiga-hunk-format.md](research/amiga-hunk-format.md) describes the layouts and where sources disagree.
 
@@ -73,9 +74,10 @@ A disassembly is made in three passes:
 
 - Addresses are a hunk and an offset (`HunkAddress`), because hunks load at unrelated addresses.
 - An absolute address is a reference only if it is relocated. Otherwise it is a fixed location, such as `$DFF096`.
-- PC-relative operands count from their own extension word, which is not always at the opcode + 2. In `cmpi.l #1,(d,pc)` the immediate comes first. The decoder records the position in `Instruction::extension_offsets`.
+- PC-relative operands count from their own extension word, which is not always at the opcode + 2. In `cmpi.l #1,(d,pc)` the immediate comes first. The decoder records the position in `Instruction::extension_offsets`. A decoder that reads an immediate or a displacement uses `read_immediate()`, which records it. With a plain `read_u16()`, a symbol there makes the instruction look like data.
 - PC-relative relocations are relative to the patched longword. With `HUNK_RELRELOC32` the file stores the offset in the target hunk. In `(bd.l,pc)` the longword is 2 bytes after the PC, so those 2 bytes are subtracted. In data these print as `dc.l label-*`.
 - In an object file an operand can also name a symbol of another unit (`Target::External`): `jsr _printf`, `move.l (_count+4,a4),d0`. Any field of an operand can be relocated there, even the 8-bit displacement of `bsr.s`, so `operand_field()` finds the position and size of each.
+- A 16-bit reference of type 131 is meant for a distance from the field. If the operand cannot use one, as in `jsr (_LVOOpen,a6)`, the symbol is shown as a plain number.
 - Reserved memory can hold pointers. The loader relocates the whole allocation, and treats what the file does not store as zero.
 - A label is defined only where a line starts. Data is divided at its targets. Code cannot be, so a target inside an instruction prints as `loc_0010+2`, and a symbol there as `name equ loc_0010+2`.
 - Relocated pointers can lie outside their hunk. They print relative to its nearest end. A branch outside the hunk prints as a number, because it is probably data.
@@ -103,6 +105,8 @@ A disassembly is made in three passes:
 - A value must be the same on every path. Where paths disagree it is unknown, and the call is not named.
 - Called functions are summarised by what they return in each register, in terms of what it held at the call. Unknown code changes D0, D1, A0, A1 and A6. Library functions change only the first four.
 - Variables are read from the previous round. A round records everything the program stores, and the next one uses it. Storing zero does not count, because programs clear a base before and after using it. Writes through unknown pointers are ignored.
+- Other units can change an exported variable, so its first value in the file does not count. What the unit itself stores there does.
+- `fmovem`, `fsave`, `psave` and `move16` write more than their size says. `wide_store()` gives the number of bytes, or the most it can be.
 - A4 is assumed to be shared. If every function whose A4 is known has the same address there, functions reached only through pointers or `--entry` get it too. Many compilers reach variables through A4.
 - A jump with a changed stack pointer is treated as unknown code. `exit` in a C program does this.
 

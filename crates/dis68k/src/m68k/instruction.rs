@@ -697,8 +697,8 @@ pub struct Instruction {
     /// Operands (typically 0-2).
     pub operands: Vec<Operand>,
     /// For each operand, the byte offset within the instruction of its first
-    /// extension word. `None` if it has none, or if they can hold neither an
-    /// address nor a PC-relative displacement. Branch displacements have
+    /// extension word. `None` if it has none, or if it is a register list or a
+    /// [`WideImmediate`](Operand::WideImmediate). Branch displacements have
     /// [`Instruction::branch_base`] instead.
     pub extension_offsets: Vec<Option<u8>>,
     /// The CPUs that have this instruction.

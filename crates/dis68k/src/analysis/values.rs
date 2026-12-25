@@ -2,6 +2,7 @@
 //! which hardware register an operand means.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Range;
 
 use crate::hunk::types::HunkFile;
 use crate::m68k::addressing::EffectiveAddress;
@@ -266,6 +267,55 @@ impl Memory {
             *stored = stored.join(value);
         }
     }
+
+    /// Store something unknown in `length` bytes.
+    fn clobber(&mut self, at: HunkAddress, length: u32) {
+        // Enough marks for a search 3 bytes either way to find one
+        let marks = (0..length).step_by(4);
+        let offsets = marks.filter_map(|distance| at.offset.checked_add(distance));
+        self.parts
+            .extend(offsets.map(|offset| HunkAddress { offset, ..at }));
+    }
+}
+
+/// The bytes that an instruction writes, counted from the address in its
+/// operand. `None` if that is what its size says, and at most a longword.
+fn wide_store(inst: &Instruction) -> Option<Range<i64>> {
+    match (inst.mnemonic, inst.size) {
+        // The list can be in a register
+        (Mnemonic::Fmovem, _) => Some(0..fmovem_length(inst).unwrap_or(8 * 12)),
+        // The length depends on what the coprocessor was doing. This is the
+        // longest state frame, of a busy 68882
+        (Mnemonic::Fsave | Mnemonic::Psave, _) => Some(0..216),
+        // The CPU ignores the low four bits of the address
+        (Mnemonic::Move16, _) => Some(-16..16),
+        (_, Some(size)) if size.bytes() > 4 => Some(0..size.bytes().into()),
+        _ => None,
+    }
+}
+
+/// How many bytes FMOVEM copies. `None` if a register holds the list.
+fn fmovem_length(inst: &Instruction) -> Option<i64> {
+    inst.operands.iter().find_map(|operand| match operand {
+        Operand::FloatRegisterList(list) => Some(12 * i64::from(list.count_ones())),
+        Operand::FloatControl(registers) => Some(4 * i64::from(registers.count())),
+        _ => None,
+    })
+}
+
+/// The symbols of an object file, and whether other units can use them.
+fn unit_symbols(file: &HunkFile) -> BTreeMap<HunkAddress, bool> {
+    let mut symbols = BTreeMap::new();
+    for hunk in file.hunks.iter().filter(|_| file.unit.is_some()) {
+        for symbol in &hunk.symbols {
+            let at = HunkAddress {
+                hunk: hunk.index,
+                offset: symbol.value,
+            };
+            *symbols.entry(at).or_default() |= symbol.exported;
+        }
+    }
+    symbols
 }
 
 /// Describe the calls and operands that depend on what registers hold.
@@ -280,6 +330,7 @@ pub(crate) fn find_notes(
         relocations,
         flow,
         positions: positions.map(|(at, hunk)| (hunk.index, at)).collect(),
+        symbols: unit_symbols(file),
         joins: BTreeSet::new(),
         names: vec!["exec".to_string()],
         bases: BTreeMap::from([("exec".to_string(), 0)]),
@@ -321,6 +372,8 @@ struct Program<'a> {
     flow: &'a Flow,
     /// Position in the file of each hunk number.
     positions: BTreeMap<usize, usize>,
+    /// The symbols of an object file, and whether each is exported.
+    symbols: BTreeMap<HunkAddress, bool>,
     /// Instructions that can be reached in more than one way.
     joins: BTreeSet<HunkAddress>,
     /// The names of libraries, devices and resources, and their indices.
@@ -801,7 +854,11 @@ impl Program<'_> {
                 if let Some(register) = direct(frame) {
                     state.push(state.registers[register]);
                     state.registers[register] = state.registers[SP];
-                    state.registers[SP] = state.registers[SP].plus(size);
+                    // The linker replaces a size that is a symbol
+                    state.registers[SP] = match self.is_operand_relocated(at, inst, 1) {
+                        true => Value::Unknown,
+                        false => state.registers[SP].plus(size),
+                    };
                 }
             }
             (Mnemonic::Unlk, [frame]) => {
@@ -845,7 +902,9 @@ impl Program<'_> {
             }
             (Mnemonic::Rtd, [Operand::Ea(EffectiveAddress::Immediate(size))]) => {
                 state.registers[SP] = match state.registers[SP] {
-                    Value::Stack(0) => Value::Stack(i64::from(*size as u16 as i16)),
+                    Value::Stack(0) if !self.is_operand_relocated(at, inst, 0) => {
+                        Value::Stack(i64::from(*size as u16 as i16))
+                    }
                     _ => Value::Unknown,
                 };
                 return Step::Return;
@@ -1164,12 +1223,21 @@ impl Program<'_> {
             && direct(&inst.operands[index]).is_none();
         if in_memory {
             let place = self.place(at, inst, index, state, results);
-            store(place, inst.size, value, state, results);
+            match wide_store(inst) {
+                Some(bytes) => clobber(place, bytes, state, results),
+                None => store(place, inst.size, value, state, results),
+            }
         }
     }
 
     fn is_relocated(&self, at: HunkAddress, inst: &Instruction) -> bool {
         self.relocations(at).is_some_and(|r| r.touch(inst))
+    }
+
+    /// Whether the number in an operand is relocated.
+    fn is_operand_relocated(&self, at: HunkAddress, inst: &Instruction, index: usize) -> bool {
+        self.relocations(at)
+            .is_some_and(|r| r.is_relocated(inst, index))
     }
 
     /// Where a memory operand is, moving `(An)+` and `-(An)` along.
@@ -1186,11 +1254,7 @@ impl Program<'_> {
         };
         let register = |n: u8| 8 + usize::from(n);
         let step = |register: usize| match (inst.mnemonic, inst.size) {
-            (Mnemonic::Fmovem, _) => inst.operands.iter().find_map(|operand| match operand {
-                Operand::FloatRegisterList(list) => Some(12 * i64::from(list.count_ones())),
-                Operand::FloatControl(registers) => Some(4 * i64::from(registers.count())),
-                _ => None,
-            }),
+            (Mnemonic::Fmovem, _) => fmovem_length(inst),
             (Mnemonic::Pack | Mnemonic::Unpk, _) | (_, None) => None,
             // The stack pointer stays even
             (_, Some(Size::Byte)) if register == SP => Some(2),
@@ -1200,7 +1264,7 @@ impl Program<'_> {
             EffectiveAddress::AddressIndirect(n) => offset_from(state.registers[register(n)], 0),
             // The linker replaces the displacement
             EffectiveAddress::AddressDisplacement(..) | EffectiveAddress::AbsoluteShort(_)
-                if self.is_relocated(at, inst) =>
+                if self.is_operand_relocated(at, inst, index) =>
             {
                 self.reference(at, inst, index)
                     .map_or(Place::Unknown, Place::Hunk)
@@ -1263,6 +1327,17 @@ impl Program<'_> {
         }
     }
 
+    /// Whether a location is a variable that other units can change, or part of
+    /// one. Its size is not known, so it can go on up to the next symbol or
+    /// instruction.
+    fn is_exported_variable(&self, at: HunkAddress) -> bool {
+        let start = HunkAddress { offset: 0, ..at };
+        let Some((&symbol, &exported)) = self.symbols.range(start..=at).next_back() else {
+            return false;
+        };
+        exported && self.flow.instructions.range(symbol..=at).next().is_none()
+    }
+
     fn load_long(&self, at: HunkAddress) -> Option<Value> {
         let memory = self.memory.as_ref()?;
         let near = HunkAddress {
@@ -1288,6 +1363,12 @@ impl Program<'_> {
             _ => return None,
         };
         let zero = Value::Number(0);
+        // Another unit may have changed it before this code runs. What this
+        // unit stores there is better evidence
+        let start = match self.is_exported_variable(at) {
+            true if memory.longs.get(&at).is_none_or(|&stored| stored == zero) => return None,
+            _ => start,
+        };
         match memory.longs.get(&at).copied().unwrap_or(zero) {
             stored if stored == zero => Some(start).filter(|&start| start != zero),
             stored if start == zero => Some(stored),
@@ -1341,6 +1422,30 @@ fn store(
                     known => known,
                 };
                 results.stored.store(at, size, value);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Store something unknown in a range of bytes, counted from a place.
+fn clobber(place: Place, bytes: Range<i64>, state: &mut State, results: &mut Recorder<'_>) {
+    if bytes.is_empty() {
+        return;
+    }
+    match place {
+        Place::Stack(at) => {
+            state.store(at + bytes.start, bytes.end - bytes.start, Value::Unknown);
+        }
+        Place::Hunk(at) => {
+            if let Some(results) = &mut results.results {
+                let start = at.offset.saturating_add_signed(bytes.start as i32);
+                let end = at.offset.saturating_add_signed(bytes.end as i32);
+                let start = HunkAddress {
+                    offset: start,
+                    ..at
+                };
+                results.stored.clobber(start, end - start.offset);
             }
         }
         _ => {}

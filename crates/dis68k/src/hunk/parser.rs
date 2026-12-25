@@ -440,11 +440,10 @@ pub(super) fn check_relocations(
     warnings: &mut Vec<HunkWarning>,
 ) {
     for hunk in hunks {
-        let size = hunk.data.len().max(hunk.alloc_size as usize);
         let mut check = |offsets: &[u32], width: u8| {
             let mut outside = offsets
                 .iter()
-                .filter(|&&offset| offset as usize + usize::from(width) > size);
+                .filter(|&&offset| !hunk.has_field(offset, width));
             if let Some(&first_offset) = outside.next() {
                 warnings.push(HunkWarning::RelocationOutOfRange {
                     hunk: hunk.index,
@@ -853,6 +852,34 @@ mod tests {
         let result = parse_hunk_file(&file(&[0x4000_0001, 0x8000_0001, 1], &body)).unwrap();
         let types: Vec<_> = result.hunks.iter().map(|h| h.memory_type).collect();
         assert_eq!(types, [MemoryType::Chip, MemoryType::Fast, MemoryType::Any]);
+    }
+
+    #[test]
+    fn relocations_far_outside_the_hunk() {
+        // 0xFFFFFFFE plus the width does not fit in 32 bits
+        let body = [
+            CODE,
+            2,
+            0,
+            0,
+            hunk_ids::HUNK_RELOC32,
+            2,
+            0,
+            4,
+            0xFFFF_FFFE,
+            0,
+            END,
+        ];
+        let result = parse_hunk_file(&file(&[2], &body)).unwrap();
+        let expected = HunkWarning::RelocationOutOfRange {
+            hunk: 0,
+            count: 1,
+            first_offset: 0xFFFF_FFFE,
+        };
+        assert_eq!(result.warnings, [expected]);
+        let hunk = &result.hunks[0];
+        assert!(hunk.has_field(4, 4) && !hunk.has_field(5, 4));
+        assert!(hunk.has_field(7, 1) && !hunk.has_field(8, 1));
     }
 
     #[test]

@@ -435,3 +435,115 @@ fn each_parser_rejects_the_other_kind() {
     assert_eq!(FileKind::of(&executable), Some(FileKind::Executable));
     assert_eq!(FileKind::of(b"abc"), None);
 }
+
+/// Every operand that can hold a symbol keeps its instruction.
+#[test]
+fn symbols_in_short_operands() {
+    let cases: &[(&[u16], u32, u32, &str)] = &[
+        (&[0x0800, 0], 139, 3, "btst #_x,d0"),
+        (&[0x08D0, 0], 139, 3, "bset #_x,(a0)"),
+        (&[0x4E55, 0], 138, 2, "link.w a5,#_x"),
+        (&[0x0108, 0], 138, 2, "movep.w (_x,a0),d0"),
+        (&[0x0188, 0], 138, 2, "movep.w d0,(_x,a0)"),
+        (&[0x4E72, 0], 138, 2, "stop #_x"),
+        (&[0x003C, 0], 139, 3, "ori.b #_x,ccr"),
+        (&[0x303C, 0], 138, 2, "move.w #_x,d0"),
+        // Type 131 where the operand cannot use a distance from itself
+        (&[0x4EAE, 0], 131, 2, "jsr (_x,a6)"),
+        (&[0x303C, 0], 131, 2, "move.w #_x,d0"),
+        (&[0x4EBA, 0], 131, 2, "jsr (_x,pc)"),
+    ];
+    for &(words, kind, offset, expected) in cases {
+        let words = [words, &[0x4E75, 0x4E71]].concat();
+        let file = Bytes::default()
+            .unit("")
+            .hunk(CODE, &words)
+            .longs(&[EXT])
+            .reference(kind, "_x", None, &[offset])
+            .longs(&[0, END])
+            .0;
+        let lines = listing(&only_unit(&file));
+        assert!(lines.contains(&expected.to_string()), "{lines:?}");
+        assert!(lines.contains(&"rts".to_string()), "{lines:?}");
+    }
+}
+
+/// Whether a call is named after the library whose name `_name` points to.
+/// `types` are those of the symbols `_name` at 0 and `_text` at 4.
+fn library_in_a_variable(types: [u32; 2], stores: bool) -> bool {
+    let store: &[u16] = match stores {
+        // move.l #_text,_name
+        true => &[0x23FC, 0, 4, 0, 0],
+        false => &[0x7001; 5],
+    };
+    let load = [
+        0x2279, 0, 0, // movea.l _name,a1
+        0x2C78, 4, // movea.l 4.w,a6
+        0x4EAE, 0xFDD8, // jsr     (-552,a6)
+        0x2C40, // movea.l d0,a6
+        0x4EAE, 0xFFE2, // jsr     (-30,a6)
+        0x4E75,
+    ];
+    let pointers: &[u32] = match stores {
+        true => &[0x3EC, 3, 1, 2, 6, 12, 0],
+        false => &[0x3EC, 1, 1, 12, 0],
+    };
+    let start = if stores { 0 } else { 4 };
+    let file = Bytes::default()
+        .unit("")
+        .hunk(CODE, &[store, &load].concat())
+        .longs(pointers)
+        .longs(&[EXT])
+        .name(1, "_start")
+        .longs(&[0, 0, END])
+        .hunk(
+            DATA,
+            &[0, start, 0x646F, 0x732E, 0x6C69, 0x6272, 0x6172, 0x7900],
+        )
+        .longs(if stores { &[] } else { &[0x3EC, 1, 1, 0, 0] })
+        .longs(&[EXT])
+        .name(types[0], "_name")
+        .longs(&[0])
+        .name(types[1], "_text")
+        .longs(&[4, 0, END])
+        .0;
+    let lines = listing(&only_unit(&file));
+    lines.contains(&"jsr (-30,a6) ; _LVOOpen".to_string())
+}
+
+#[test]
+fn other_units_can_change_exported_variables() {
+    // 0 is a symbol for debuggers, and 1 is exported
+    assert!(library_in_a_variable([0, 0], false));
+    assert!(library_in_a_variable([0, 1], false));
+    assert!(!library_in_a_variable([1, 0], false));
+    // What this unit stores there still counts
+    assert!(library_in_a_variable([1, 0], true));
+}
+
+/// A library with one long name that every definition uses.
+#[test]
+fn names_in_an_index_cannot_fill_memory() {
+    let library = |length: usize, definitions: u16| {
+        let mut names = vec![b'a'; length];
+        names.resize((length + 1).next_multiple_of(2), 0);
+        let end = names.len() as u16 - 1;
+        let mut index = Vec::from((names.len() as u16).to_be_bytes());
+        index.extend(names);
+        let mut words = vec![end, 0, 1, end, 1, 0x3E9, 0, definitions];
+        words.extend((0..definitions).flat_map(|value| [0, value, 1]));
+        index.extend(words.iter().flat_map(|word| word.to_be_bytes()));
+        index.resize(index.len().next_multiple_of(4), 0);
+        let mut file = Bytes::default()
+            .longs(&[LIB, 4])
+            .hunk(CODE, &[0x4E75, 0x4E71])
+            .longs(&[END, INDEX, index.len() as u32 / 4])
+            .0;
+        file.extend(index);
+        parse_object_file(&file)
+    };
+    let units = library(200, 1000).unwrap();
+    assert_eq!(units[0].hunks[0].symbols.len(), 1000);
+    let error = library(60_000, 8000).unwrap_err().to_string();
+    assert!(error.contains("repeats too often"), "{error}");
+}
