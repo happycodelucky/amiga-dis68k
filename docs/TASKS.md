@@ -120,14 +120,29 @@ Encodings with reserved bits set print as data, and so does `MOVEC` with a contr
 
 # amiga-extract tasks
 
-Finished: ADF, extended ADF and IPF images, OFS and FFS, Sensible Software's disks, RNC method 1, and conversion of ILBM, PBM, 8SVX, raw screens and the samples of Richard Joseph's music.
+Finished: ADF, extended ADF and IPF images, OFS and FFS, Sensible Software's disks, RNC method 1, PowerPacker, and conversion of ILBM, PBM, colour cycling, 8SVX, raw screens, Cannon Fodder's map tiles, the pictures of Marvin's Marvellous Adventure, and the songs and samples of Richard Joseph's music.
+
+Finished as well: `--guess`, which finds pictures without a header in any game, and AMOS sprites, icons, compressed pictures and samples, with palettes of 32-bit colours.
+
+Next:
+
+- [ ] Remove `marvin.rs`, `tiles.rs` and `raw_screen.rs`, once it is agreed that `--guess` is good enough. It draws 79 of the 80 pictures that they do with the same pixels. The other is entirely black.
 
 Known gaps:
 
-- [ ] Render Richard Joseph's songs to WAV. Only their samples are converted.
-- [ ] Convert Cannon Fodder's `.BLK` map tiles, which need the palette of the matching `.pal` file.
-- [ ] PowerPacker (`PP20`) and RNC method 2.
+- [ ] What `--guess` does not find: pictures whose palette is only in a program, half-brite pictures, tiles of other sizes than 16 by 16, one byte per pixel, and pictures after a header of unknown size.
+- [ ] AMOS files with several banks (`AmBs`), banks at the end of AMOS programs, and music banks.
+- [ ] The aircraft of Jetstrike (`Aircraft/*.aaf`). They are run-length coded: a longword with the size, a marker byte, and then bytes, where the marker is followed by a value and a count. The last run can go past the size. What is inside has not been worked out.
+- [ ] Sound effects in Richard Joseph's format. They are patterns that no song uses, and only their samples are converted.
+- [ ] Draw Cannon Fodder's maps from their tiles.
+- [ ] RNC method 2, and PowerPacker files with a password (`PX20`).
+- [ ] Palettes for objects 4, 9, 11 and 12 of Marvin's Marvellous Adventure. The number of a sheet does not always lead to its palette: `block04.pal` has none of the colours that objects need, and the others have no file with their number.
+- [ ] Songs and instruments on different disks. Only palettes are looked for on other disks.
+- [ ] Music in the formats of Sonic Arranger and The Player 4.1.
+- [ ] Pictures whose colours change. A game can animate or recolour a picture by changing only its palette. The tool animates the colour cycling of IFF pictures (`CRNG` and `CCRT`), but not these:
+  - The `DRNG` ranges of Deluxe Paint IV are not read, and HAM pictures that cycle colours are not animated.
+  - Levels of Alien Breed: Tower Assault have a second palette (`ALCM`) for alarms and gas.
 - [ ] `ANIM` files.
 - [ ] `DOS\6` and `DOS\7`, with long filenames.
-- [ ] Other games' own disk formats. For these the tool reports how many tracks it recognised.
+- [ ] Other games' own disk formats, such as that of Alien Breed: Tower Assault. For these the tool reports how many tracks it recognised.
 - [ ] Test IPF files from the newer SPS encoder. They are read, but only the older CAPS kind has been tried.

@@ -49,7 +49,9 @@ fn extracts_and_converts() {
     assert!(run
         .stdout
         .contains("AmigaDOS (OFS) disk \"Example\", 5 files"));
-    assert!(run.stdout.contains("converted 2 pictures and 0 sounds"));
+    assert!(run
+        .stdout
+        .contains("converted 2 pictures, 0 animations, 0 sounds and 0 songs"));
 
     let disk = directory.join("extracted/one");
     assert_eq!(fs::read(disk.join("files/readme")).unwrap(), b"hello");
@@ -75,6 +77,72 @@ fn extracts_and_converts() {
     };
     assert_eq!(names("files/art"), ["dot.iff", "dot~2.iff"]);
     assert_eq!(names("converted/art"), ["dot.png", "dot~2.png"]);
+}
+
+#[test]
+fn finds_palettes_on_other_disks() {
+    let directory = directory("finds_palettes_on_other_disks");
+    let mut tiles = common::Volume::new("Tiles", true);
+    tiles.file(None, "a.blk", &[0; 128]);
+    let mut palette = common::Volume::new("Palette", true);
+    palette.file(None, "a.pal", &[0; 32]);
+    fs::write(directory.join("1.adf"), tiles.adf()).unwrap();
+    fs::write(directory.join("2.adf"), palette.adf()).unwrap();
+
+    let run = extract(&directory, &["-c", "-o", "alone", "1.adf"]);
+    assert!(run.ok);
+    assert_eq!(
+        run.stderr,
+        "Warning: 1.adf: a.blk: no palette for these tiles\n"
+    );
+    // The palette is on a disk that comes later.
+    let run = extract(&directory, &["-c", "-o", "both", "1.adf", "2.adf"]);
+    assert!(run.ok && run.stderr.is_empty(), "{}", run.stderr);
+    assert!(directory.join("both/1/converted/a.png").exists());
+    assert!(!directory.join("both/1/files/a.pal").exists());
+    assert!(!directory.join("both/2/converted/a.png").exists());
+}
+
+/// Colours, and then a picture of stripes and squares in 16 of them, 320 pixels
+/// wide and 64 high.
+fn headerless_picture() -> Vec<u8> {
+    let mut data: Vec<u8> = (0..16u16).flat_map(u16::to_be_bytes).collect();
+    for y in 0..64 {
+        for plane in 0..4 {
+            data.extend((0..40).map(|x| {
+                let colour = if y < 20 { x / 3 } else { x / 5 * 7 + y / 9 * 5 };
+                if colour >> plane & 1 == 1 {
+                    0xFF
+                } else {
+                    0
+                }
+            }));
+        }
+    }
+    data
+}
+
+#[test]
+fn guesses_pictures_if_told_to() {
+    let directory = directory("guesses_pictures_if_told_to");
+    let mut disk = common::Volume::new("Game", false);
+    disk.file(None, "title.bin", &headerless_picture());
+    fs::write(directory.join("game.adf"), disk.adf()).unwrap();
+    let run = extract(&directory, &["--convert", "-o", "plain", "game.adf"]);
+    assert!(run.ok, "{}", run.stderr);
+    assert!(!run.stdout.contains("guessed"));
+    assert!(!directory.join("plain/game/guessed").exists());
+
+    let run = extract(&directory, &["--guess", "-o", "guess", "game.adf"]);
+    assert!(run.ok, "{}", run.stderr);
+    assert!(run.stdout.contains("guessed 1 picture\n"), "{}", run.stdout);
+    let picture = fs::read(directory.join("guess/game/guessed/title.png")).unwrap();
+    assert!(picture.starts_with(b"\x89PNG"));
+    let text = fs::read_to_string(directory.join("guess/game/guessed.txt")).unwrap();
+    assert_eq!(
+        text,
+        "title.png: title.bin, 320x64, 4 planes line by line, colours in the file\n"
+    );
 }
 
 #[test]

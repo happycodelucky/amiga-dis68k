@@ -4,7 +4,7 @@ Command-line tools and Rust libraries for working with Commodore Amiga software:
 
 | Tool | Job |
 |------|-----|
-| [`amiga-extract`](#amiga-extract) | Copies the files out of ADF and IPF disk images, and converts pictures to PNG and sounds to WAV |
+| [`amiga-extract`](#amiga-extract) | Copies the files out of ADF and IPF disk images, and converts pictures to PNG, and sounds and music to WAV |
 | [`dis68k`](#dis68k) | Disassembles programs |
 
 ## Building
@@ -26,7 +26,8 @@ Arguments:
 Options:
   -o, --output <DIR>  Where to put the files. Each image gets a directory of its
                       own there (default: extracted)
-  -c, --convert       Also convert pictures to PNG and sounds to WAV
+  -c, --convert       Also convert pictures to PNG, and sounds and music to WAV
+  -g, --guess         Also look for pictures in files of unknown formats
   -l, --list          List the files on each disk, and write nothing
   -f, --force         Write into directories that already have files in them
   -h, --help          Print help
@@ -39,7 +40,7 @@ For example, this reads all the disks of a game:
 amiga-extract --convert -o game Disk1.ipf Disk2.ipf Disk3.ipf
 ```
 
-`game/Disk1/files` then has the files as they are on the first disk, and `game/Disk1/converted` has the results of `--convert`. If two names differ only in case, the second gets `~2`, because macOS and Windows would treat them as one file.
+`game/Disk1/files` then has the files as they are on the first disk, and `game/Disk1/converted` has the results of `--convert`. Give all the disks of a game in one command, and other games separately: if the palette of a picture is not on its own disk, the tool looks for it on the others. If two names differ only in case, the second gets `~2`, because macOS and Windows would treat them as one file.
 
 ### Disks
 
@@ -55,14 +56,36 @@ Many games do not have a filesystem, or have one of their own. The tool says so 
 | From | To |
 |------|----|
 | IFF `ILBM` and `PBM` pictures | PNG. The palette and pixel values are kept, except for HAM and 24-bit pictures, which become RGB. Masks and transparent colours are ignored |
+| IFF pictures that cycle colours (`CRNG` and `CCRT`) | Also an animated PNG, called `name-cycle.png`. The loop ends when all colours are back in place, or after two minutes or 600 frames, and sooner for large pictures. HAM pictures are not animated |
 | Sensible Software `.RAW` screens | PNG |
 | IFF `8SVX` sounds | WAV. If there are several octaves, one file for each |
-| The instruments of Richard Joseph's music player (`.INS` with `.SNG`) | A WAV file for each sample, at 8287 Hz, which is the note C-2. The music itself is not converted |
-| Files compressed with RNC ProPack method 1 | Decompressed, and then converted if they are one of the above |
+| Music for Richard Joseph's player (`.SNG` with `.INS`) | A stereo WAV file for each song, and one for each sample at 8287 Hz, which is the note C-2. A song ends when every voice has played all that it has |
+| Cannon Fodder's map tiles (`.BLK` with `.pal`) | One PNG with all the tiles, 20 in a row |
+| Scenery, objects and pictures of Marvin's Marvellous Adventure (`.fbb64` with `.pal`, and some `.dat`) | PNG |
+| AMOS sprites and icons (`AmSp` and `AmIc`) | One PNG for each image. Colour 0 of sprites is transparent |
+| AMOS compressed pictures (`Pac.Pic.`) | PNG |
+| AMOS samples | One WAV for each |
+| Files compressed with RNC ProPack method 1 or PowerPacker (`PP20`, and the header that Marvin's Marvellous Adventure has instead) | Decompressed, and then converted if they are one of the above |
+
+AMOS pictures and sprites have 32 colours of their own. If there is a better palette in a file of 32-bit colours, that is used instead. It must be in the same directory on any of the disks, and have the name of the picture: `Jet.pal`, `Jet.abk.pal` or `Jet00.pal` for `Jet.abk`.
+
+### Guessing
+
+Many games store their pictures without a header, so nothing in the file says that it is a picture. `--guess` looks for these. It works for any game, but it can be wrong, so the results go in a separate directory called `guessed`. `guessed.txt` says how each was drawn:
+
+```text
+title.png: title.raw, 320x256, 5 planes one after the other, colours in the file
+hut.png: hut.blk, 320x128, 4 planes tile by tile, colours from hills.pal (named together)
+```
+
+- The size is the one that makes neighbouring pixels most alike. The width must be a multiple of 16, up to 640 pixels. Files of tiles must have tiles of 16 by 16.
+- The palette can be at the start or the end of the file, or in a file of its own on any of the disks. It chooses one with the same name, then one that another file names together with the picture, then one with the same number, and then the one that suits the pixels best.
+- If the palette was chosen only by its number or its colours, the picture must be clearer, because compressed files can look like pictures too.
+- If a game keeps all its palettes inside its program, nothing is found.
 
 ### Library
 
-The `amiga-extract` crate does the same for the contents of an image as `&[u8]`. Like `dis68k`, it has no dependencies, does no file access and builds for WebAssembly. Start with `read_disk` and `convert_files`.
+The `amiga-extract` crate does the same for the contents of an image as `&[u8]`. Like `dis68k`, it has no dependencies, does no file access and builds for WebAssembly. Start with `read_disk`, `convert_files` and `guess_pictures`.
 
 ## dis68k
 

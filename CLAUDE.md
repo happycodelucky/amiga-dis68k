@@ -50,7 +50,8 @@ crates/dis68k-cli/src/
 
 crates/amiga-extract/src/
   lib.rs            — public API re-exports
-  convert.rs        — chooses how to convert each file, and pairs songs with instruments
+  convert.rs        — chooses how to convert each file, and finds the files that belong together
+  guess.rs          — finds pictures without a header and their palettes, for any game
   disk/             — disk images to files
     bits.rs         — BitTrack, the MFM bits of a track
     ipf.rs          — IPF to BitTracks
@@ -61,11 +62,21 @@ crates/amiga-extract/src/
   media/            — file formats
     iff.rs          — chunks
     picture.rs      — ILBM and PBM
+    amos.rs         — sprites, icons, pictures and samples of AMOS
+    long_palette.rs — palettes of 32 bits for each level
+    cycling.rs      — colour cycling of ILBM and PBM
     raw_screen.rs   — screens without a header
+    headerless.rs   — works out the layout of a picture from its pixels
     sound.rs        — 8SVX
-    rjp.rs          — samples of Richard Joseph's music
+    rjp.rs          — Richard Joseph's songs and instruments
+    rjp/player.rs   — plays the songs
+    paula.rs        — the sound chip: four voices mixed to stereo
+    tiles.rs        — map tiles of Cannon Fodder
+    marvin.rs       — pictures of Marvin's Marvellous Adventure
     rnc.rs          — RNC ProPack decompression
+    powerpacker.rs  — PowerPacker decompression
     png.rs, wav.rs  — writers
+    deflate.rs      — compression for PNG
 
 crates/amiga-extract-cli/src/
   main.rs           — clap args, file I/O, reports
@@ -95,7 +106,9 @@ In `docs/research/`:
 - `amiga-hunk-format.md`: the hunk file format
 - `m68k-instruction-set.md`: 68k encodings, addressing modes and differences between CPUs
 - `amiga-system-symbols.md`: LVO tables for exec, dos, intuition and graphics
-- `sensible-disk-format.md`: tracks and directory of Cannon Fodder's disks
+- `sensible-disk-format.md`: tracks, directory and map tiles of Cannon Fodder's disks
+- `amos-banks.md`: AMOS sprites, pictures and samples, and 32-bit palettes
+- `richard-joseph-music.md`: songs and instruments of Richard Joseph's player
 
 ## Commands
 

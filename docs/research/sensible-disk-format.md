@@ -47,8 +47,18 @@ Names can differ only in case. Disk 1 has both `DISK2.RAW` and `disk2.raw`.
 |-------|----------|
 | `*.lbm` | IFF pictures |
 | `*.RAW` | A palette of 16 or 32 words, and then 4 or 5 bitplanes of 320 pixels by 256 or 257 lines, one after another |
-| `*.SNG`, `*.INS` | Songs and instruments for Richard Joseph's player. They start with `RJP1` |
+| `*.SNG`, `*.INS` | Songs and instruments for Richard Joseph's player. They start with `RJP1`. See `richard-joseph-music.md` |
 | `*.pal`, `*.pl8` | Palettes of 16 and 8 words |
 | `*.BLK`, `*.map`, `*.spt` | Map tiles, maps, and the positions of things on them |
 
 Files with names in capitals are compressed with RNC ProPack, method 1. So is `disk2.raw`.
+
+## Map tiles
+
+A `.BLK` file has no header. Each tile is 16 by 16 pixels and takes 128 bytes: four bitplanes of 32 bytes, one after another. They look right with 20 tiles in a row, which is the width of the screen they were drawn on. The files whose names end in `BASE` have 240 tiles, and those that end in `SUB` and a digit have 159.
+
+A `.pal` file has 16 colours, each a word of the form `$0RGB`.
+
+A `.map` file starts with the names of the two sets of tiles that it uses, in fields of 16 bytes that end in a zero byte. Whatever follows the zero byte means nothing. `cfed` is at offset 80. Both sets use the palette with the name of the first: a map with `junbase.blk` and `junsub1.blk` uses `junbase.pal`.
+
+Disk 3 has `ICESUB0.BLK`, but no map or palette for it. Those are on disk 2.
