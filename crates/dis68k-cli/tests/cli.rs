@@ -190,3 +190,110 @@ fn verbose_describes_the_result() {
     assert_eq!(quiet.stderr, "");
     assert_eq!(quiet.stdout, run.stdout);
 }
+
+/// Two units, each with one hunk: `one` calls `_two`, which `two` defines.
+fn object_file(name: &str) -> String {
+    let longs: [u32; 32] = [
+        // HUNK_UNIT, HUNK_CODE: jsr _two, rts
+        0x3E7,
+        1,
+        u32::from_be_bytes(*b"one\0"),
+        0x3E9,
+        2,
+        0x4EB9_0000,
+        0x0000_4E75,
+        // HUNK_EXT: a reference, a symbol and an absolute value
+        0x3EF,
+        129 << 24 | 1,
+        u32::from_be_bytes(*b"_two"),
+        1,
+        2,
+        1 << 24 | 1,
+        u32::from_be_bytes(*b"_one"),
+        0,
+        2 << 24 | 1,
+        u32::from_be_bytes(*b"size"),
+        -5i32 as u32,
+        0,
+        0x3F2,
+        0x3E7,
+        1,
+        u32::from_be_bytes(*b"two\0"),
+        0x3E9,
+        1,
+        0x4E71_4E75,
+        0x3EF,
+        1 << 24 | 1,
+        u32::from_be_bytes(*b"_two"),
+        0,
+        0,
+        0x3F2,
+    ];
+    let bytes: Vec<u8> = longs.iter().flat_map(|l| l.to_be_bytes()).collect();
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn objects_are_listed_unit_by_unit() {
+    let path = object_file("listed.o");
+    let run = dis68k(&path, &["--no-hex"]);
+    assert!(run.ok, "{}", run.stderr);
+    let one = run.stdout.find("unit one").unwrap();
+    let two = run.stdout.find("unit two").unwrap();
+    assert!(one < two);
+    assert!(run.stdout.contains("jsr      _two"), "{}", run.stdout);
+
+    for unit in ["two", "1"] {
+        let run = dis68k(&path, &["--unit", unit]);
+        assert!(run.ok, "{}", run.stderr);
+        assert!(!run.stdout.contains("unit one"));
+        assert!(run.stdout.contains("unit two"));
+    }
+    let run = dis68k(&path, &["--unit", "2"]);
+    assert!(!run.ok);
+    assert!(run.stderr.contains("there is no unit '2'"));
+}
+
+#[test]
+fn addresses_need_one_unit() {
+    let path = object_file("addresses.o");
+    let run = dis68k(&path, &["--range", "0-2"]);
+    assert!(!run.ok);
+    assert!(
+        run.stderr.contains("--range needs --unit"),
+        "{}",
+        run.stderr
+    );
+    let run = dis68k(&path, &["--range", "0-2", "--unit", "two"]);
+    assert!(run.ok, "{}", run.stderr);
+    let run = dis68k("test_sample.exe", &["--unit", "0"]);
+    assert!(!run.ok);
+}
+
+#[test]
+fn object_structure_names_symbols() {
+    let path = object_file("structure.o");
+    let run = dis68k(&path, &["--hunk-info", "-v"]);
+    assert!(run.ok, "{}", run.stderr);
+    for expected in [
+        "Amiga Object File",
+        "Units: 2",
+        "Unit 0: \"one\", hunks: 1",
+        "_one  (exported)",
+        "size = -5",
+        "external symbols: 1",
+    ] {
+        assert!(run.stdout.contains(expected), "{}", run.stdout);
+    }
+
+    let run = dis68k(&path, &["--hunk-info", "--json", "--unit", "one"]);
+    let expected = r#"{"units":[
+{"name":"one","warnings":[],"hunks":[
+{"index":0,"type":"code","memory":"ANY","name":null,"size":8,"stored_size":8,"has_debug_data":false,"symbols":[{"offset":0,"name":"_one","exported":true}],"relocations":[],"absolute_symbols":[{"name":"size","value":-5}],"external_references":[{"name":"_two","kind":"absolute","width":4,"common_size":null,"offsets":[2]}]}
+]}
+]}
+"#;
+    assert_eq!(run.stdout, expected);
+}

@@ -1,12 +1,22 @@
 use super::addressing::{EffectiveAddress, IndexRegister};
-use super::variants::CpuVariant;
+use super::fpu::{FloatCondition, FloatControlRegisters, FloatOperation};
+use super::mmu::{Caches, MmuCondition, MmuRegister};
+use super::variants::{CpuSet, CpuVariant};
 
-/// Operation size suffix (.b, .w, .l).
+/// Operation size suffix (.b, .w, .l and the FPU's formats).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Byte,
     Word,
     Long,
+    /// 32-bit floating point.
+    Single,
+    /// 64-bit floating point, or a 64-bit MMU register.
+    Double,
+    /// 80-bit floating point, stored in 96 bits.
+    Extended,
+    /// Packed decimal, 96 bits.
+    Packed,
 }
 
 impl Size {
@@ -16,6 +26,10 @@ impl Size {
             Size::Byte => ".b",
             Size::Word => ".w",
             Size::Long => ".l",
+            Size::Single => ".s",
+            Size::Double => ".d",
+            Size::Extended => ".x",
+            Size::Packed => ".p",
         }
     }
 
@@ -24,15 +38,17 @@ impl Size {
         match self {
             Size::Byte => 1,
             Size::Word => 2,
-            Size::Long => 4,
+            Size::Long | Size::Single => 4,
+            Size::Double => 8,
+            Size::Extended | Size::Packed => 12,
         }
     }
 }
 
 /// Condition codes for Bcc, DBcc, Scc, and TRAPcc instructions.
 ///
-/// These correspond to the 4-bit condition field (bits 11-8) in
-/// the opcode word.
+/// Apart from the last two, these correspond to the 4-bit condition field
+/// (bits 11-8) in the opcode word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Condition {
     /// 0000 — True (always)
@@ -67,6 +83,10 @@ pub enum Condition {
     Gt,
     /// 1111 — Less or Equal
     Le,
+    /// A condition of the FPU, for FBcc, FDBcc, FScc and FTRAPcc.
+    Float(FloatCondition),
+    /// A condition of the 68851, for PBcc, PDBcc, PScc and PTRAPcc.
+    Mmu(MmuCondition),
 }
 
 impl Condition {
@@ -110,6 +130,8 @@ impl Condition {
             Condition::Lt => "lt",
             Condition::Gt => "gt",
             Condition::Le => "le",
+            Condition::Float(condition) => condition.suffix(),
+            Condition::Mmu(condition) => condition.suffix(),
         }
     }
 }
@@ -241,6 +263,56 @@ pub enum Mnemonic {
     Callm, // 68020 only: call module
     Rtm,   // 68020 only: return from module
     Reset,
+    Move16, // 68040+ copy a cache line
+    Lpstop, // 68060 low-power stop
+    Halt,   // 68060
+    Pulse,  // 68060
+
+    // FPU (68881, 68882, 68040, 68060)
+    /// FMOVE, FADD, FSIN and everything else that calculates.
+    Float(FloatOperation),
+    Fmovecr,
+    Fmovem,
+    /// FMOVE with FPCR, FPSR or FPIAR.
+    FmoveControl,
+    Fbcc,
+    Fdbcc,
+    Fscc,
+    Ftrapcc,
+    Fnop,
+    Fsave,
+    Frestore,
+
+    // MMU (68851, 68030)
+    Pmove,
+    Pmovefd, // 68030: PMOVE that leaves the ATC alone
+    Pflusha,
+    Pflush,
+    Pflushs, // 68851
+    Pflushr, // 68851
+    Ploadr,
+    Ploadw,
+    Ptestr,
+    Ptestw,
+    Pvalid,   // 68851
+    Pbcc,     // 68851
+    Pdbcc,    // 68851
+    Pscc,     // 68851
+    Ptrapcc,  // 68851
+    Psave,    // 68851
+    Prestore, // 68851
+
+    // MMU and caches (68040, 68060)
+    Pflushan,
+    Pflushn,
+    Plpar, // 68060
+    Plpaw, // 68060
+    Cinvl,
+    Cinvp,
+    Cinva,
+    Cpushl,
+    Cpushp,
+    Cpusha,
 
     // Pseudo-instruction for unrecognized data
     Dc,
@@ -353,6 +425,48 @@ impl Mnemonic {
             Mnemonic::Callm => "callm",
             Mnemonic::Rtm => "rtm",
             Mnemonic::Reset => "reset",
+            Mnemonic::Move16 => "move16",
+            Mnemonic::Lpstop => "lpstop",
+            Mnemonic::Halt => "halt",
+            Mnemonic::Pulse => "pulse",
+            Mnemonic::Float(operation) => operation.name(),
+            Mnemonic::Fmovecr => "fmovecr",
+            Mnemonic::Fmovem => "fmovem",
+            Mnemonic::FmoveControl => "fmove",
+            Mnemonic::Fbcc => "fb",
+            Mnemonic::Fdbcc => "fdb",
+            Mnemonic::Fscc => "fs",
+            Mnemonic::Ftrapcc => "ftrap",
+            Mnemonic::Fnop => "fnop",
+            Mnemonic::Fsave => "fsave",
+            Mnemonic::Frestore => "frestore",
+            Mnemonic::Pmove => "pmove",
+            Mnemonic::Pmovefd => "pmovefd",
+            Mnemonic::Pflusha => "pflusha",
+            Mnemonic::Pflush => "pflush",
+            Mnemonic::Pflushs => "pflushs",
+            Mnemonic::Pflushr => "pflushr",
+            Mnemonic::Ploadr => "ploadr",
+            Mnemonic::Ploadw => "ploadw",
+            Mnemonic::Ptestr => "ptestr",
+            Mnemonic::Ptestw => "ptestw",
+            Mnemonic::Pvalid => "pvalid",
+            Mnemonic::Pbcc => "pb",
+            Mnemonic::Pdbcc => "pdb",
+            Mnemonic::Pscc => "ps",
+            Mnemonic::Ptrapcc => "ptrap",
+            Mnemonic::Psave => "psave",
+            Mnemonic::Prestore => "prestore",
+            Mnemonic::Pflushan => "pflushan",
+            Mnemonic::Pflushn => "pflushn",
+            Mnemonic::Plpar => "plpar",
+            Mnemonic::Plpaw => "plpaw",
+            Mnemonic::Cinvl => "cinvl",
+            Mnemonic::Cinvp => "cinvp",
+            Mnemonic::Cinva => "cinva",
+            Mnemonic::Cpushl => "cpushl",
+            Mnemonic::Cpushp => "cpushp",
+            Mnemonic::Cpusha => "cpusha",
             Mnemonic::Dc => "dc",
             Mnemonic::TrapA => "trapa",
         }
@@ -362,7 +476,18 @@ impl Mnemonic {
     pub fn is_conditional(&self) -> bool {
         matches!(
             self,
-            Mnemonic::Bcc | Mnemonic::Dbcc | Mnemonic::Scc | Mnemonic::Trapcc
+            Mnemonic::Bcc
+                | Mnemonic::Dbcc
+                | Mnemonic::Scc
+                | Mnemonic::Trapcc
+                | Mnemonic::Fbcc
+                | Mnemonic::Fdbcc
+                | Mnemonic::Fscc
+                | Mnemonic::Ftrapcc
+                | Mnemonic::Pbcc
+                | Mnemonic::Pdbcc
+                | Mnemonic::Pscc
+                | Mnemonic::Ptrapcc
         )
     }
 }
@@ -404,6 +529,33 @@ pub enum Operand {
     IndirectPair(IndexRegister, IndexRegister),
     /// A register that only MOVEC can reach (68010+).
     ControlRegister(ControlRegister),
+    /// FP0-FP7.
+    FloatRegister(u8),
+    /// The two results of FSINCOS: cosine, then sine.
+    FloatRegisterPair(u8, u8),
+    /// A register list for FMOVEM. Bit 0 is FP0, whatever the encoding.
+    FloatRegisterList(u8),
+    /// The data register that holds FMOVEM's register list.
+    FloatRegisterListIn(u8),
+    /// FPCR, FPSR and FPIAR.
+    FloatControl(FloatControlRegisters),
+    /// An immediate in one of the FPU's formats, or a 64-bit MMU register. The
+    /// instruction's size gives its length.
+    WideImmediate(u128),
+    /// How many digits FMOVE.P writes: a number, or a data register. It
+    /// follows the operand before it, as in `(a0){#17}`.
+    KFactor(KFactor),
+    /// An on-chip MMU register, or one of the 68851's.
+    MmuRegister(MmuRegister),
+    /// Which caches to clear (68040+).
+    Caches(Caches),
+}
+
+/// How many digits FMOVE.P writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KFactor {
+    Immediate(i8),
+    Register(u8),
 }
 
 /// Registers accessed with MOVEC.
@@ -419,12 +571,30 @@ pub enum ControlRegister {
     Vbr,
     /// Cache control register (68020+)
     Cacr,
-    /// Cache address register (68020+)
+    /// Cache address register (68020 and 68030)
     Caar,
-    /// Master stack pointer (68020+)
+    /// Master stack pointer (68020 to 68040)
     Msp,
-    /// Interrupt stack pointer (68020+)
+    /// Interrupt stack pointer (68020 to 68040)
     Isp,
+    /// Translation control register (68040+)
+    Tc,
+    /// Instruction transparent translation registers (68040+)
+    Itt0,
+    Itt1,
+    /// Data transparent translation registers (68040+)
+    Dtt0,
+    Dtt1,
+    /// MMU status register (68040)
+    Mmusr,
+    /// User root pointer (68040+)
+    Urp,
+    /// Supervisor root pointer (68040+)
+    Srp,
+    /// Bus control register (68060)
+    Buscr,
+    /// Processor configuration register (68060)
+    Pcr,
 }
 
 impl ControlRegister {
@@ -434,11 +604,21 @@ impl ControlRegister {
             0x000 => ControlRegister::Sfc,
             0x001 => ControlRegister::Dfc,
             0x002 => ControlRegister::Cacr,
+            0x003 => ControlRegister::Tc,
+            0x004 => ControlRegister::Itt0,
+            0x005 => ControlRegister::Itt1,
+            0x006 => ControlRegister::Dtt0,
+            0x007 => ControlRegister::Dtt1,
+            0x008 => ControlRegister::Buscr,
             0x800 => ControlRegister::Usp,
             0x801 => ControlRegister::Vbr,
             0x802 => ControlRegister::Caar,
             0x803 => ControlRegister::Msp,
             0x804 => ControlRegister::Isp,
+            0x805 => ControlRegister::Mmusr,
+            0x806 => ControlRegister::Urp,
+            0x807 => ControlRegister::Srp,
+            0x808 => ControlRegister::Pcr,
             _ => return None,
         })
     }
@@ -453,17 +633,39 @@ impl ControlRegister {
             ControlRegister::Caar => "caar",
             ControlRegister::Msp => "msp",
             ControlRegister::Isp => "isp",
+            ControlRegister::Tc => "tc",
+            ControlRegister::Itt0 => "itt0",
+            ControlRegister::Itt1 => "itt1",
+            ControlRegister::Dtt0 => "dtt0",
+            ControlRegister::Dtt1 => "dtt1",
+            ControlRegister::Mmusr => "mmusr",
+            ControlRegister::Urp => "urp",
+            ControlRegister::Srp => "srp",
+            ControlRegister::Buscr => "buscr",
+            ControlRegister::Pcr => "pcr",
         }
     }
 
-    /// The first CPU that has this register.
-    pub fn min_cpu(&self) -> CpuVariant {
+    /// The CPUs that have this register.
+    pub fn cpus(&self) -> CpuSet {
+        use CpuVariant::*;
         match self {
             ControlRegister::Sfc
             | ControlRegister::Dfc
             | ControlRegister::Usp
-            | ControlRegister::Vbr => CpuVariant::M68010,
-            _ => CpuVariant::M68020,
+            | ControlRegister::Vbr => M68010.into(),
+            ControlRegister::Cacr => M68020.into(),
+            ControlRegister::Caar => CpuSet::range(M68020, M68030),
+            ControlRegister::Msp | ControlRegister::Isp => CpuSet::range(M68020, M68040),
+            ControlRegister::Mmusr => CpuSet::only(M68040),
+            ControlRegister::Tc
+            | ControlRegister::Itt0
+            | ControlRegister::Itt1
+            | ControlRegister::Dtt0
+            | ControlRegister::Dtt1
+            | ControlRegister::Urp
+            | ControlRegister::Srp => M68040.into(),
+            ControlRegister::Buscr | ControlRegister::Pcr => CpuSet::only(M68060),
         }
     }
 }
@@ -496,8 +698,23 @@ pub struct Instruction {
     pub operands: Vec<Operand>,
     /// For each operand, the byte offset within the instruction of its first
     /// extension word. `None` if it has none, or if they can hold neither an
-    /// address nor a PC-relative displacement.
+    /// address nor a PC-relative displacement. Branch displacements have
+    /// [`Instruction::branch_base`] instead.
     pub extension_offsets: Vec<Option<u8>>,
-    /// Minimum CPU variant required for this instruction.
-    pub cpu_required: CpuVariant,
+    /// The CPUs that have this instruction.
+    pub cpus: CpuSet,
+}
+
+impl Instruction {
+    /// The address that a branch adds its displacement to: that of the
+    /// displacement itself, or for a short branch the next word.
+    pub fn branch_base(&self) -> u32 {
+        // The displacement is the last part of every branch
+        let width = match self.operands.last() {
+            Some(Operand::Displacement16(_)) => 2,
+            Some(Operand::Displacement32(_)) => 4,
+            _ => 0,
+        };
+        self.address + u32::from(self.size_bytes) - width
+    }
 }

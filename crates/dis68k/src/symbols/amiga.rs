@@ -1125,6 +1125,49 @@ pub fn lookup_lvo(library_name: &str, offset: i16) -> Option<&'static str> {
     })
 }
 
+/// The offset of a vector from its name, such as `_LVOOpen`. 0 if the library
+/// has no such vector.
+pub(crate) fn lookup_offset(library_name: &str, vector: &str) -> i16 {
+    let library = ALL_LIBRARIES.iter().find(|lib| lib.name == library_name);
+    let entries = library.map_or(&[][..], |lib| lib.entries);
+    let found = entries.iter().find(|entry| entry.name == vector);
+    found.map_or(0, |entry| entry.offset)
+}
+
+/// The library that a variable holds the base of, going by the names that the
+/// system's headers and link libraries use.
+pub(crate) fn library_of_variable(name: &str) -> Option<&'static str> {
+    // C compilers put an underscore first
+    Some(match name.strip_prefix('_').unwrap_or(name) {
+        "SysBase" | "AbsExecBase" => "exec",
+        "DOSBase" => "dos",
+        "IntuitionBase" => "intuition",
+        "GfxBase" => "graphics",
+        "LayersBase" => "layers",
+        "UtilityBase" => "utility",
+        "GadToolsBase" => "gadtools",
+        "IconBase" => "icon",
+        "WorkbenchBase" => "workbench",
+        "AslBase" => "asl",
+        "DiskfontBase" => "diskfont",
+        "ExpansionBase" => "expansion",
+        "LocaleBase" => "locale",
+        "KeymapBase" => "keymap",
+        "IFFParseBase" => "iffparse",
+        "DataTypesBase" => "datatypes",
+        "MathBase" => "mathffp",
+        "MathTransBase" => "mathtrans",
+        "MathIeeeDoubBasBase" => "mathieeedoubbas",
+        "MathIeeeDoubTransBase" => "mathieeedoubtrans",
+        "MathIeeeSingBasBase" => "mathieeesingbas",
+        "MathIeeeSingTransBase" => "mathieeesingtrans",
+        "TimerBase" => "timer.device",
+        "ConsoleDevice" => "console.device",
+        "InputBase" => "input.device",
+        _ => return None,
+    })
+}
+
 /// Returns all built-in library definitions.
 pub fn all_libraries() -> &'static [Library] {
     ALL_LIBRARIES

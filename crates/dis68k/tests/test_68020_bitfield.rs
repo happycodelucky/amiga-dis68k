@@ -25,7 +25,7 @@ fn test_bftst_immediate_offset_width() {
 
     assert_eq!(inst.mnemonic, Mnemonic::Bftst);
     assert_eq!(inst.size_bytes, 4);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands.len(), 2);
     assert_eq!(
         inst.operands[0],

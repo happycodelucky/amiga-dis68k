@@ -6,25 +6,30 @@ use super::types::*;
 /// All Amiga hunk data is big-endian (68k native byte order) and
 /// longword-aligned. The cursor tracks a read position and provides
 /// checked reads that return `HunkError` on out-of-bounds access.
-struct Cursor<'a> {
+pub(super) struct Cursor<'a> {
     data: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Cursor<'a> {
-    fn new(data: &'a [u8]) -> Self {
+    pub(super) fn new(data: &'a [u8]) -> Self {
         Cursor { data, pos: 0 }
     }
 
-    fn position(&self) -> usize {
+    pub(super) fn position(&self) -> usize {
         self.pos
     }
 
-    fn remaining(&self) -> usize {
+    /// Go back to a position from before.
+    pub(super) fn rewind(&mut self, position: usize) {
+        self.pos = position;
+    }
+
+    pub(super) fn remaining(&self) -> usize {
         self.data.len().saturating_sub(self.pos)
     }
 
-    fn read_u32_be(&mut self) -> Result<u32, HunkError> {
+    pub(super) fn read_u32_be(&mut self) -> Result<u32, HunkError> {
         if self.pos + 4 > self.data.len() {
             return Err(HunkError::TooShort {
                 offset: self.pos,
@@ -37,7 +42,7 @@ impl<'a> Cursor<'a> {
         Ok(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
-    fn read_u16_be(&mut self) -> Result<u16, HunkError> {
+    pub(super) fn read_u16_be(&mut self) -> Result<u16, HunkError> {
         if self.pos + 2 > self.data.len() {
             return Err(HunkError::TooShort {
                 offset: self.pos,
@@ -50,7 +55,13 @@ impl<'a> Cursor<'a> {
         Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
     }
 
-    fn read_bytes(&mut self, n: usize) -> Result<&'a [u8], HunkError> {
+    /// Read `count` longwords.
+    pub(super) fn read_longs(&mut self, count: u32) -> Result<Vec<u32>, HunkError> {
+        let (longs, _) = self.read_bytes(longs_to_bytes(count))?.as_chunks();
+        Ok(longs.iter().copied().map(u32::from_be_bytes).collect())
+    }
+
+    pub(super) fn read_bytes(&mut self, n: usize) -> Result<&'a [u8], HunkError> {
         if n > self.remaining() {
             return Err(HunkError::TooShort {
                 offset: self.pos,
@@ -63,7 +74,7 @@ impl<'a> Cursor<'a> {
         Ok(slice)
     }
 
-    fn skip(&mut self, n: usize) -> Result<(), HunkError> {
+    pub(super) fn skip(&mut self, n: usize) -> Result<(), HunkError> {
         if n > self.remaining() {
             return Err(HunkError::TooShort {
                 offset: self.pos,
@@ -76,7 +87,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// Align the cursor position up to the next longword (4-byte) boundary.
-    fn align_to_longword(&mut self) {
+    pub(super) fn align_to_longword(&mut self) {
         let rem = self.pos % 4;
         if rem != 0 {
             let skip = 4 - rem;
@@ -89,11 +100,13 @@ impl<'a> Cursor<'a> {
     ///
     /// The first longword gives the string length in longwords (4-byte units).
     /// The string data follows, null-padded to a longword boundary.
-    fn read_amiga_string(&mut self) -> Result<String, HunkError> {
+    pub(super) fn read_amiga_string(&mut self) -> Result<String, HunkError> {
         let num_longs = self.read_u32_be()?;
-        if num_longs == 0 {
-            return Ok(String::new());
-        }
+        self.read_name(num_longs)
+    }
+
+    /// Read a string of known length in longwords.
+    pub(super) fn read_name(&mut self, num_longs: u32) -> Result<String, HunkError> {
         // Sanity check: strings shouldn't be megabytes long
         if num_longs > 0x10000 {
             return Err(HunkError::InvalidStringLength {
@@ -108,7 +121,7 @@ impl<'a> Cursor<'a> {
         Ok(String::from_utf8_lossy(&bytes[..str_end]).into_owned())
     }
 
-    fn is_eof(&self) -> bool {
+    pub(super) fn is_eof(&self) -> bool {
         self.pos >= self.data.len()
     }
 }
@@ -117,11 +130,14 @@ impl<'a> Cursor<'a> {
 ///
 /// Saturates so that a corrupt count fails the next bounds check instead of
 /// wrapping on 32-bit targets such as WASM.
-fn longs_to_bytes(longs: u32) -> usize {
+pub(super) fn longs_to_bytes(longs: u32) -> usize {
     (longs as usize).saturating_mul(4)
 }
 
 /// Parse a complete Amiga hunk executable from raw bytes.
+///
+/// For object files and link libraries, use
+/// [`parse_object_file`](super::object::parse_object_file).
 ///
 /// This is the main entry point for the hunk parser. It expects the
 /// complete file contents as a byte slice and returns a structured
@@ -267,6 +283,8 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
                     data: content,
                     relocations: Vec::new(),
                     symbols: Vec::new(),
+                    absolute_symbols: Vec::new(),
+                    external_references: Vec::new(),
                     name: pending_name.take(),
                     debug_data: None,
                 });
@@ -299,6 +317,8 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
                     data: Vec::new(),
                     relocations: Vec::new(),
                     symbols: Vec::new(),
+                    absolute_symbols: Vec::new(),
+                    external_references: Vec::new(),
                     name: pending_name.take(),
                     debug_data: None,
                 });
@@ -306,17 +326,17 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             HunkType::Reloc32 => {
-                parse_reloc32(&mut cursor, &mut hunks)?;
+                parse_relocations(&mut cursor, &mut hunks, RelocationKind::Absolute, 4)?;
             }
 
             // In an executable, 0x3F7 is RELOC32SHORT under another number
             HunkType::Reloc32Short | HunkType::DReloc32 => {
-                parse_reloc32_short(&mut cursor, &mut hunks, false)?;
+                parse_reloc32_short(&mut cursor, &mut hunks, RelocationKind::Absolute)?;
             }
 
             // PC-relative relocations use the same 16-bit layout in executables
             HunkType::RelReloc32 => {
-                parse_reloc32_short(&mut cursor, &mut hunks, true)?;
+                parse_reloc32_short(&mut cursor, &mut hunks, RelocationKind::PcRelative)?;
             }
 
             HunkType::Symbol => {
@@ -347,11 +367,11 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             HunkType::Ext => {
-                // Skip HUNK_EXT for now — we'll parse it in a later phase
+                // Only a linker needs these, and it leaves none
                 skip_ext_block(&mut cursor)?;
             }
 
-            // Relocation types we'll handle later — skip their data
+            // Loaders do not know these
             HunkType::RelReloc16
             | HunkType::RelReloc8
             | HunkType::DReloc16
@@ -373,7 +393,7 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
             }
 
             HunkType::Unit | HunkType::Lib | HunkType::Index => {
-                // Object file / library format — not supported in load files
+                // Only object files and link libraries have these
                 return Err(HunkError::InvalidValue {
                     context: "object/library hunk in executable",
                     value: type_word,
@@ -397,6 +417,7 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
     check_relocations(&hunks, first_hunk, last_hunk, &mut warnings);
 
     Ok(HunkFile {
+        unit: None,
         hunks,
         first_hunk,
         last_hunk,
@@ -405,14 +426,14 @@ pub fn parse_hunk_file(data: &[u8]) -> Result<HunkFile, HunkError> {
 }
 
 /// Give the last hunk a name found inside it, unless it already has one.
-fn name_last_hunk(hunks: &mut [Hunk], pending_name: &mut Option<String>) {
+pub(super) fn name_last_hunk(hunks: &mut [Hunk], pending_name: &mut Option<String>) {
     if let Some(hunk) = hunks.last_mut().filter(|hunk| hunk.name.is_none()) {
         hunk.name = pending_name.take();
     }
 }
 
 /// Report relocations that point outside their hunk or at a missing hunk.
-fn check_relocations(
+pub(super) fn check_relocations(
     hunks: &[Hunk],
     first_hunk: u32,
     last_hunk: u32,
@@ -420,12 +441,10 @@ fn check_relocations(
 ) {
     for hunk in hunks {
         let size = hunk.data.len().max(hunk.alloc_size as usize);
-        for reloc in &hunk.relocations {
-            // Each relocation patches a longword
-            let mut outside = reloc
-                .offsets
+        let mut check = |offsets: &[u32], width: u8| {
+            let mut outside = offsets
                 .iter()
-                .filter(|&&offset| size < 4 || offset as usize > size - 4);
+                .filter(|&&offset| offset as usize + usize::from(width) > size);
             if let Some(&first_offset) = outside.next() {
                 warnings.push(HunkWarning::RelocationOutOfRange {
                     hunk: hunk.index,
@@ -433,6 +452,14 @@ fn check_relocations(
                     first_offset,
                 });
             }
+        };
+        for reloc in &hunk.relocations {
+            check(&reloc.offsets, reloc.width);
+        }
+        for external in &hunk.external_references {
+            check(&external.offsets, external.width);
+        }
+        for reloc in &hunk.relocations {
             if !(first_hunk..=last_hunk).contains(&reloc.target_hunk) {
                 warnings.push(HunkWarning::RelocationTargetMissing {
                     hunk: hunk.index,
@@ -443,33 +470,27 @@ fn check_relocations(
     }
 }
 
-/// Parse HUNK_RELOC32: groups of (count, target_hunk, offsets...) until count == 0.
-fn parse_reloc32(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), HunkError> {
+/// Parse HUNK_RELOC32 or another block with 32-bit entries: groups of (count,
+/// target_hunk, offsets...) until count == 0. `width` is the size of the
+/// fields that they patch.
+pub(super) fn parse_relocations(
+    cursor: &mut Cursor<'_>,
+    hunks: &mut [Hunk],
+    kind: RelocationKind,
+    width: u8,
+) -> Result<(), HunkError> {
     loop {
         let count = cursor.read_u32_be()?;
         if count == 0 {
             break;
         }
-        // Safety check: verify we have enough data for `count` offsets (4 bytes each).
-        // Plus 4 bytes for the target hunk index.
-        let needed = longs_to_bytes(count).saturating_add(4);
-        if cursor.remaining() < needed {
-            return Err(HunkError::TooShort {
-                offset: cursor.position(),
-                needed,
-                available: cursor.remaining(),
-            });
-        }
-
         let target_hunk = cursor.read_u32_be()?;
-        let mut offsets = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            offsets.push(cursor.read_u32_be()?);
-        }
+        let offsets = cursor.read_longs(count)?;
         if let Some(hunk) = hunks.last_mut() {
             hunk.relocations.push(Relocation {
                 target_hunk,
-                pc_relative: false,
+                kind,
+                width,
                 offsets,
             });
         }
@@ -478,36 +499,27 @@ fn parse_reloc32(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), Hunk
 }
 
 /// Parse HUNK_RELOC32SHORT: same structure but with 16-bit values.
-fn parse_reloc32_short(
+pub(super) fn parse_reloc32_short(
     cursor: &mut Cursor<'_>,
     hunks: &mut [Hunk],
-    pc_relative: bool,
+    kind: RelocationKind,
 ) -> Result<(), HunkError> {
     loop {
-        let count = cursor.read_u16_be()? as u32;
+        let count = usize::from(cursor.read_u16_be()?);
         if count == 0 {
             break;
         }
-        // Safety check: verify we have enough data for `count` offsets (2 bytes each).
-        // Plus 2 bytes for the target hunk index.
-        let needed = (count as usize * 2) + 2;
-        if cursor.remaining() < needed {
-            return Err(HunkError::TooShort {
-                offset: cursor.position(),
-                needed,
-                available: cursor.remaining(),
-            });
-        }
-
-        let target_hunk = cursor.read_u16_be()? as u32;
-        let mut offsets = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            offsets.push(cursor.read_u16_be()? as u32);
-        }
+        let target_hunk = u32::from(cursor.read_u16_be()?);
+        let (offsets, _) = cursor.read_bytes(count * 2)?.as_chunks();
+        let offsets = offsets
+            .iter()
+            .map(|&bytes| u32::from(u16::from_be_bytes(bytes)))
+            .collect();
         if let Some(hunk) = hunks.last_mut() {
             hunk.relocations.push(Relocation {
                 target_hunk,
-                pc_relative,
+                kind,
+                width: 4,
                 offsets,
             });
         }
@@ -518,26 +530,21 @@ fn parse_reloc32_short(
 }
 
 /// Parse HUNK_SYMBOL: pairs of (name, value) until name_length == 0.
-fn parse_symbols(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), HunkError> {
+pub(super) fn parse_symbols(cursor: &mut Cursor<'_>, hunks: &mut [Hunk]) -> Result<(), HunkError> {
     loop {
         let name_longs = cursor.read_u32_be()?;
         if name_longs == 0 {
             break;
         }
-        if name_longs > 0x10000 {
-            return Err(HunkError::InvalidStringLength {
-                length: name_longs,
-                offset: cursor.position() - 4,
-            });
-        }
-        let byte_len = (name_longs as usize) * 4;
-        let name_bytes = cursor.read_bytes(byte_len)?;
-        let str_end = name_bytes.iter().position(|&b| b == 0).unwrap_or(byte_len);
-        let name = String::from_utf8_lossy(&name_bytes[..str_end]).into_owned();
+        let name = cursor.read_name(name_longs)?;
         let value = cursor.read_u32_be()?;
 
         if let Some(hunk) = hunks.last_mut() {
-            hunk.symbols.push(Symbol { name, value });
+            hunk.symbols.push(Symbol {
+                name,
+                value,
+                exported: false,
+            });
         }
     }
     Ok(())
@@ -852,10 +859,10 @@ mod tests {
     fn short_relocations_under_every_id() {
         // One offset (2) into hunk 0, end marker, padding
         let relocs = [0x0001_0000, 0x0002_0000];
-        for (id, pc_relative) in [
-            (hunk_ids::HUNK_RELOC32SHORT, false),
-            (hunk_ids::HUNK_DREL32, false),
-            (hunk_ids::HUNK_RELRELOC32, true),
+        for (id, kind) in [
+            (hunk_ids::HUNK_RELOC32SHORT, RelocationKind::Absolute),
+            (hunk_ids::HUNK_DREL32, RelocationKind::Absolute),
+            (hunk_ids::HUNK_RELRELOC32, RelocationKind::PcRelative),
         ] {
             let body = [
                 CODE,
@@ -870,7 +877,8 @@ mod tests {
             let result = parse_hunk_file(&file(&[2], &body)).unwrap();
             let expected = Relocation {
                 target_hunk: 0,
-                pc_relative,
+                kind,
+                width: 4,
                 offsets: vec![2],
             };
             assert_eq!(result.hunks[0].relocations, [expected], "id {id:X}");

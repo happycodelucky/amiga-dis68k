@@ -10,7 +10,7 @@ use crate::m68k::registers::{register_bit, written_registers};
 use crate::m68k::variants::CpuVariant;
 use crate::output::formatter::OperandPart;
 use crate::symbols::references::{
-    operand_reference, read_pointer, HunkAddress, Reference, Relocations,
+    operand_target, read_pointer, HunkAddress, Reference, Relocations, Target,
 };
 
 use super::strings::StringFinder;
@@ -34,6 +34,8 @@ pub(crate) struct Flow {
     /// Locations whose address the program takes, so that code which cannot be
     /// followed may call them.
     pub pointers: BTreeSet<HunkAddress>,
+    /// Locations that other units can refer to by name.
+    pub exported: BTreeSet<HunkAddress>,
     /// Instructions that follow one which something jumps into the middle of.
     pub rejoined: BTreeSet<HunkAddress>,
     /// Where indexed jumps can go.
@@ -78,7 +80,15 @@ pub(crate) fn exits(inst: &Instruction) -> Exits {
         | Mnemonic::Dc
         | Mnemonic::TrapA => (false, false, false),
         Mnemonic::Bra | Mnemonic::Jmp => (false, true, false),
-        Mnemonic::Bcc | Mnemonic::Dbcc => (true, true, false),
+        Mnemonic::Fbcc if matches!(inst.condition, Some(Condition::Float(c)) if c.is_always()) => {
+            (false, true, false)
+        }
+        Mnemonic::Bcc
+        | Mnemonic::Dbcc
+        | Mnemonic::Fbcc
+        | Mnemonic::Fdbcc
+        | Mnemonic::Pbcc
+        | Mnemonic::Pdbcc => (true, true, false),
         Mnemonic::Bsr | Mnemonic::Jsr => (true, true, true),
         _ => (true, false, false),
     };
@@ -174,7 +184,9 @@ type Instructions = BTreeMap<HunkAddress, Instruction>;
 
 impl Tracer<'_> {
     fn run(&mut self, entries: &[HunkAddress]) {
+        // The start of an object file is not special
         let first = self.file.hunks.first();
+        let first = first.filter(|_| self.file.unit.is_none());
         let first = first.filter(|hunk| hunk.hunk_type == HunkType::Code);
         let start = first.map(|hunk| HunkAddress {
             hunk: hunk.index,
@@ -195,6 +207,24 @@ impl Tracer<'_> {
 
         // Everything that instructions point to comes first, because it is
         // the best evidence of what is data
+        self.follow_pointers();
+        // Other units call these, so they come next in an object file
+        for hunk in &self.file.hunks {
+            let exported = hunk.symbols.iter().filter(|symbol| symbol.exported);
+            let exported = exported.map(|symbol| HunkAddress {
+                hunk: hunk.index,
+                offset: symbol.value,
+            });
+            self.flow.exported.extend(exported);
+        }
+        self.pointers.extend(&self.flow.exported);
+        if self.file.unit.is_some() {
+            let hunks = self.file.hunks.iter();
+            self.pointers.extend(hunks.map(|hunk| HunkAddress {
+                hunk: hunk.index,
+                offset: 0,
+            }));
+        }
         self.follow_pointers();
         let mut others = Vec::new();
         for (hunk, relocations) in self.file.hunks.iter().zip(self.relocations) {
@@ -269,7 +299,7 @@ impl Tracer<'_> {
     fn follow_pointers(&mut self) {
         while let Some(at) = self.pointers.pop_front() {
             if self.flow.instructions.contains_key(&at) {
-                if self.flow.pointers.contains(&at) {
+                if self.flow.pointers.contains(&at) || self.flow.exported.contains(&at) {
                     self.flow.functions.entry(at).or_default();
                 }
                 continue;
@@ -417,16 +447,27 @@ impl Tracer<'_> {
         (next, target)
     }
 
+    /// Whether an instruction jumps to code in another unit.
+    fn jumps_to_external(&self, at: HunkAddress, inst: &Instruction) -> bool {
+        exits(inst).target.is_some_and(|index| {
+            let target = self.operand_target(at, inst, index, OperandPart::Main);
+            is_direct(&inst.operands[index]) && matches!(target, Some(Target::External(..)))
+        })
+    }
+
     /// Whether an instruction jumps to a fixed distance that is outside its
     /// hunk. The system can load the next hunk anywhere, so no program does.
     fn leaves_hunk(&self, at: HunkAddress, inst: &Instruction) -> bool {
         exits(inst).target.is_some_and(|index| {
             let operand = &inst.operands[index];
+            let target = self.operand_target(at, inst, index, OperandPart::Main);
             is_direct(operand)
                 && !matches!(operand, Operand::Ea(EffectiveAddress::AbsoluteLong(_)))
-                && self
-                    .operand_location(at, inst, index, OperandPart::Main)
-                    .is_none()
+                && match target {
+                    Some(Target::External(..)) => false,
+                    Some(Target::Location(reference)) => self.location(reference).is_none(),
+                    None => true,
+                }
         })
     }
 
@@ -437,8 +478,18 @@ impl Tracer<'_> {
         index: usize,
         part: OperandPart,
     ) -> Option<HunkAddress> {
+        self.location(self.operand_target(at, inst, index, part)?.location()?)
+    }
+
+    fn operand_target(
+        &self,
+        at: HunkAddress,
+        inst: &Instruction,
+        index: usize,
+        part: OperandPart,
+    ) -> Option<Target<'_>> {
         let relocations = &self.relocations[*self.positions.get(&at.hunk)?];
-        self.location(operand_reference(inst, index, part, at.hunk, relocations)?)
+        operand_target(inst, index, part, at.hunk, relocations)
     }
 
     /// The location of a reference, if it is inside its hunk.
@@ -771,13 +822,16 @@ impl Tracer<'_> {
                 Found::Known if self.may_share() => self.flow.instructions[&at].clone(),
                 _ => break,
             };
-            let (None, Some(target)) = self.successors(at, &inst) else {
-                break;
-            };
-            entries.insert(at);
-            if target > at && end.is_none_or(|end| target < end) {
-                end = Some(target);
+            match self.successors(at, &inst) {
+                (None, Some(target)) => {
+                    if target > at && end.is_none_or(|end| target < end) {
+                        end = Some(target);
+                    }
+                }
+                (None, None) if self.jumps_to_external(at, &inst) => {}
+                _ => break,
             }
+            entries.insert(at);
             at = after(at, &inst);
         }
         if entries.is_empty() {

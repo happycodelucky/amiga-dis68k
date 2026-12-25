@@ -6,10 +6,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::hunk::types::HunkFile;
 use crate::m68k::addressing::EffectiveAddress;
 use crate::m68k::instruction::{Instruction, Mnemonic, Operand, Size};
-use crate::m68k::registers::{only_reads, result_registers};
+use crate::m68k::registers::{result_registers, written_operand};
 use crate::output::formatter::OperandPart;
+use crate::symbols::amiga::{library_of_variable, lookup_offset};
 use crate::symbols::references::{
-    operand_reference, read_long, read_pointer, HunkAddress, Reference, Relocations,
+    operand_reference, operand_target, read_long, read_pointer, HunkAddress, Reference,
+    Relocations, Target,
 };
 
 use super::flow::{after, exits, is_direct, Flow};
@@ -634,6 +636,7 @@ impl Program<'_> {
                 State::unknown()
             } else if self.flow.entries.contains(&function)
                 || self.flow.pointers.contains(&function)
+                || self.flow.exported.contains(&function)
             {
                 self.called_from_anywhere()
             } else {
@@ -812,8 +815,18 @@ impl Program<'_> {
             (Mnemonic::Bsr | Mnemonic::Jsr | Mnemonic::Jmp, _) => {
                 return self.jump(at, inst, state, &mut results);
             }
-            (Mnemonic::Bra | Mnemonic::Bcc | Mnemonic::Dbcc, operands) => {
-                if let (Mnemonic::Dbcc, Some(counter)) = (inst.mnemonic, direct(&operands[0])) {
+            (
+                Mnemonic::Bra
+                | Mnemonic::Bcc
+                | Mnemonic::Dbcc
+                | Mnemonic::Fbcc
+                | Mnemonic::Fdbcc
+                | Mnemonic::Pbcc
+                | Mnemonic::Pdbcc,
+                operands,
+            ) => {
+                // Only the counter of a loop is a register
+                if let Some(counter) = direct(&operands[0]) {
                     state.registers[counter] = Value::Unknown;
                 }
                 let targets = self.targets(at, inst);
@@ -855,11 +868,7 @@ impl Program<'_> {
         state: &mut State,
         results: &mut Recorder<'_>,
     ) {
-        let written = inst
-            .operands
-            .iter()
-            .rposition(|operand| matches!(operand, Operand::Ea(_)))
-            .filter(|_| !only_reads(inst.mnemonic));
+        let written = written_operand(inst);
         for index in 0..inst.operands.len() {
             if Some(index) == written {
                 self.write(at, inst, index, Value::Unknown, state, results);
@@ -981,6 +990,17 @@ impl Program<'_> {
             // which one
             if let Operand::Ea(EffectiveAddress::AddressDisplacement(6, offset)) = inst.operands[0]
             {
+                // In an object file, the name of the vector can be a symbol
+                if let Some(vector) = self.external(at, inst, 0) {
+                    match state.registers[A6] {
+                        Value::Base(library) => {
+                            let offset = lookup_offset(&self.names[library], vector);
+                            self.call_vector(library, offset.into(), state, results);
+                        }
+                        _ => state.call_library(),
+                    }
+                    return if call { Step::Next } else { Step::Return };
+                }
                 if offset < 0 && offset % 6 == 0 {
                     state.call_library();
                     return if call { Step::Next } else { Step::Return };
@@ -1045,14 +1065,19 @@ impl Program<'_> {
         }
         let text = String::from_utf8_lossy(text);
         let name = text.strip_suffix(".library").unwrap_or(&text);
-        Some(match self.bases.get(name) {
+        Some(self.base(name))
+    }
+
+    /// The index of a library's name.
+    fn base(&mut self, name: &str) -> usize {
+        match self.bases.get(name) {
             Some(&known) => known,
             None => {
                 self.bases.insert(name.to_string(), self.names.len());
                 self.names.push(name.to_string());
                 self.names.len() - 1
             }
-        })
+        }
     }
 
     /// The value of an operand. Only longwords from memory are followed.
@@ -1072,22 +1097,56 @@ impl Program<'_> {
             Operand::QuickImmediate(number) => Value::Number(u32::from(*number)),
             Operand::MoveqImmediate(number) => Value::Number(*number as u32),
             Operand::Ea(EffectiveAddress::Immediate(number)) => {
+                let is_address = self
+                    .relocations(at)
+                    .is_some_and(|relocations| relocations.is_address(inst, index));
                 match self.reference(at, inst, index) {
-                    Some(target) => Value::Address(target),
+                    Some(target) if is_address => Value::Address(target),
+                    Some(_) => Value::Unknown,
                     None if self.is_relocated(at, inst) => Value::Unknown,
                     None => Value::Number(*number),
                 }
             }
             Operand::Ea(_) => {
                 let place = self.place(at, inst, index, state, results);
-                if inst.size == Some(Size::Long) {
-                    self.load(place, state)
-                } else {
+                if inst.size != Some(Size::Long) {
                     Value::Unknown
+                } else if let Some(library) = self.external_base(at, inst, index) {
+                    Value::Base(self.base(library))
+                } else {
+                    self.load(place, state)
                 }
             }
             _ => Value::Unknown,
         }
+    }
+
+    /// The symbol of another unit that an operand refers to.
+    fn external(&self, at: HunkAddress, inst: &Instruction, index: usize) -> Option<&str> {
+        let relocations = self.relocations(at)?;
+        match operand_target(inst, index, OperandPart::Main, at.hunk, relocations)? {
+            Target::External(name, 0) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The library whose base an operand loads from a variable in another unit,
+    /// going by the variable's name.
+    fn external_base(
+        &self,
+        at: HunkAddress,
+        inst: &Instruction,
+        index: usize,
+    ) -> Option<&'static str> {
+        let operand = &inst.operands[index];
+        let is_variable = is_direct(operand)
+            || matches!(
+                operand,
+                Operand::Ea(
+                    EffectiveAddress::AddressDisplacement(..) | EffectiveAddress::AbsoluteShort(_)
+                )
+            );
+        library_of_variable(self.external(at, inst, index).filter(|_| is_variable)?)
     }
 
     /// Store a value in an operand, if it is in memory.
@@ -1127,6 +1186,11 @@ impl Program<'_> {
         };
         let register = |n: u8| 8 + usize::from(n);
         let step = |register: usize| match (inst.mnemonic, inst.size) {
+            (Mnemonic::Fmovem, _) => inst.operands.iter().find_map(|operand| match operand {
+                Operand::FloatRegisterList(list) => Some(12 * i64::from(list.count_ones())),
+                Operand::FloatControl(registers) => Some(4 * i64::from(registers.count())),
+                _ => None,
+            }),
             (Mnemonic::Pack | Mnemonic::Unpk, _) | (_, None) => None,
             // The stack pointer stays even
             (_, Some(Size::Byte)) if register == SP => Some(2),
@@ -1134,6 +1198,13 @@ impl Program<'_> {
         };
         let place = match *ea {
             EffectiveAddress::AddressIndirect(n) => offset_from(state.registers[register(n)], 0),
+            // The linker replaces the displacement
+            EffectiveAddress::AddressDisplacement(..) | EffectiveAddress::AbsoluteShort(_)
+                if self.is_relocated(at, inst) =>
+            {
+                self.reference(at, inst, index)
+                    .map_or(Place::Unknown, Place::Hunk)
+            }
             EffectiveAddress::AddressDisplacement(n, displacement) => {
                 offset_from(state.registers[register(n)], displacement.into())
             }
@@ -1208,9 +1279,13 @@ impl Program<'_> {
         }
         let position = *self.positions.get(&at.hunk)?;
         let data = &self.file.hunks[position].data;
-        let start = match read_pointer(data, at.offset, &self.relocations[position]) {
-            Some(target) => Value::Address(location(target)?),
-            None => Value::Number(read_long(data, at.offset)),
+        let relocations = &self.relocations[position];
+        let start = match relocations.get(at.offset) {
+            Some(site) if site.is_address() => {
+                Value::Address(location(read_pointer(data, at.offset, relocations)?)?)
+            }
+            None if !relocations.overlap(at.offset, 4) => Value::Number(read_long(data, at.offset)),
+            _ => return None,
         };
         let zero = Value::Number(0);
         match memory.longs.get(&at).copied().unwrap_or(zero) {

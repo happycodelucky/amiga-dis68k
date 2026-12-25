@@ -24,7 +24,7 @@ fn test_extb_l_d0() {
     assert_eq!(inst.mnemonic, Mnemonic::Extb);
     assert_eq!(inst.size, Some(Size::Long));
     assert_eq!(inst.size_bytes, 2);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands.len(), 1);
     assert_eq!(
         inst.operands[0],
@@ -73,7 +73,7 @@ fn test_link_l_a5() {
     assert_eq!(inst.mnemonic, Mnemonic::Link);
     assert_eq!(inst.size, Some(Size::Long));
     assert_eq!(inst.size_bytes, 6);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands.len(), 2);
     assert_eq!(
         inst.operands[0],
@@ -104,7 +104,7 @@ fn test_trapcc_no_operand() {
     assert_eq!(inst.mnemonic, Mnemonic::Trapcc);
     assert_eq!(inst.condition, Some(Condition::Eq));
     assert_eq!(inst.size_bytes, 2);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands.len(), 0);
 }
 
@@ -117,7 +117,7 @@ fn test_trapcc_word_operand() {
     assert_eq!(inst.mnemonic, Mnemonic::Trapcc);
     assert_eq!(inst.condition, Some(Condition::Ne));
     assert_eq!(inst.size_bytes, 4);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands.len(), 1);
     assert_eq!(
         inst.operands[0],
@@ -134,7 +134,7 @@ fn test_trapcc_long_operand() {
     assert_eq!(inst.mnemonic, Mnemonic::Trapcc);
     assert_eq!(inst.condition, Some(Condition::Hi));
     assert_eq!(inst.size_bytes, 6);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands.len(), 1);
     assert_eq!(
         inst.operands[0],
@@ -164,7 +164,7 @@ fn test_bra_long() {
     assert_eq!(inst.mnemonic, Mnemonic::Bra);
     assert_eq!(inst.size, Some(Size::Long));
     assert_eq!(inst.size_bytes, 6);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands.len(), 1);
     assert_eq!(inst.operands[0], Operand::Displacement32(0x00010000));
 }
@@ -179,7 +179,7 @@ fn test_bsr_long() {
 
     assert_eq!(inst.mnemonic, Mnemonic::Bsr);
     assert_eq!(inst.size, Some(Size::Long));
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands[0], Operand::Displacement32(-2));
 }
 
@@ -194,7 +194,7 @@ fn test_bcc_long() {
     assert_eq!(inst.mnemonic, Mnemonic::Bcc);
     assert_eq!(inst.condition, Some(Condition::Eq));
     assert_eq!(inst.size, Some(Size::Long));
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
     assert_eq!(inst.operands[0], Operand::Displacement32(0x00001000));
 }
 

@@ -110,6 +110,8 @@ pub mod hunk_ids {
     pub const HUNK_RELOC32SHORT: u32 = 0x3FC;
     pub const HUNK_RELRELOC32: u32 = 0x3FD;
     pub const HUNK_ABSRELOC16: u32 = 0x3FE;
+    /// Contents for a PowerPC. This crate cannot use them.
+    pub const HUNK_PPC_CODE: u32 = 0x4E9;
 
     /// The type ID without the memory flags (bits 31-30) and advisory flag.
     pub const ID_MASK: u32 = 0x1FFF_FFFF;
@@ -187,25 +189,62 @@ impl std::fmt::Display for HunkType {
     }
 }
 
+/// What the loader or linker puts in a field that holds an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelocationKind {
+    /// The address itself.
+    Absolute,
+    /// The distance from the field to the address.
+    PcRelative,
+    /// The distance from the program's data pointer, usually A4. Only object
+    /// files have these.
+    DataRelative,
+}
+
 /// A single relocation group: all offsets within the current hunk that
 /// need to be patched with the base address of `target_hunk`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relocation {
     /// The hunk index whose load address gets added to each offset.
     pub target_hunk: u32,
-    /// The loader also subtracts the address of the patched longword itself
-    /// (HUNK_RELRELOC32).
-    pub pc_relative: bool,
+    pub kind: RelocationKind,
+    /// Size of each patched field in bytes. It is always 4 in an executable.
+    pub width: u8,
     /// Byte offsets within the current hunk that need patching.
     pub offsets: Vec<u32>,
 }
 
-/// A debug symbol extracted from HUNK_SYMBOL.
+/// Uses of a symbol that another unit defines (HUNK_EXT). Only object files
+/// have these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalReference {
+    pub name: String,
+    pub kind: RelocationKind,
+    /// Size of each patched field in bytes.
+    pub width: u8,
+    /// Set for a common symbol: how many bytes to reserve for it if no unit
+    /// defines it.
+    pub common_size: Option<u32>,
+    /// Byte offsets within the current hunk that need patching.
+    pub offsets: Vec<u32>,
+}
+
+/// A name for a location, from HUNK_SYMBOL or HUNK_EXT.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Symbol {
     pub name: String,
     /// Byte offset within the hunk.
     pub value: u32,
+    /// Other units can refer to it (EXT_DEF).
+    pub exported: bool,
+}
+
+/// A name for a number that other units can use (EXT_ABS), such as the offset
+/// of a library function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbsoluteSymbol {
+    pub name: String,
+    pub value: i32,
 }
 
 /// A single parsed hunk (code, data, or BSS segment) with its
@@ -226,6 +265,10 @@ pub struct Hunk {
     pub relocations: Vec<Relocation>,
     /// Symbols defined in this hunk.
     pub symbols: Vec<Symbol>,
+    /// Numbers that this hunk gives names to.
+    pub absolute_symbols: Vec<AbsoluteSymbol>,
+    /// Symbols that this hunk needs from other units.
+    pub external_references: Vec<ExternalReference>,
     /// Optional hunk name (from HUNK_NAME).
     pub name: Option<String>,
     /// Raw debug data, if present.
@@ -245,6 +288,8 @@ pub enum HunkWarning {
     },
     /// Relocations refer to a hunk that does not exist.
     RelocationTargetMissing { hunk: usize, target_hunk: u32 },
+    /// References to an external symbol have a type that is not known.
+    SkippedReference { hunk: usize, raw_type: u8 },
 }
 
 impl std::fmt::Display for HunkWarning {
@@ -272,13 +317,50 @@ impl std::fmt::Display for HunkWarning {
                     "hunk {hunk}: relocations refer to missing hunk {target_hunk}"
                 )
             }
+            HunkWarning::SkippedReference { hunk, raw_type } => {
+                write!(
+                    f,
+                    "hunk {hunk}: skipped external references of unknown type {raw_type}"
+                )
+            }
         }
     }
 }
 
-/// A fully parsed Amiga hunk executable.
+/// What an Amiga hunk file holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// A program, or a library or device that the system can load.
+    Executable,
+    /// Output of an assembler or compiler, for a linker.
+    Object,
+    /// Many object files in one, with an index (HUNK_LIB).
+    LinkLibrary,
+}
+
+impl FileKind {
+    /// Tell from the first longword of a file. `None` if it is not a hunk
+    /// file.
+    ///
+    /// Object files that were joined together are also used as libraries.
+    /// They count as [`FileKind::Object`].
+    pub fn of(data: &[u8]) -> Option<Self> {
+        let first = data.first_chunk::<4>()?;
+        match u32::from_be_bytes(*first) {
+            hunk_ids::HUNK_HEADER => Some(FileKind::Executable),
+            hunk_ids::HUNK_UNIT => Some(FileKind::Object),
+            hunk_ids::HUNK_LIB => Some(FileKind::LinkLibrary),
+            _ => None,
+        }
+    }
+}
+
+/// A fully parsed Amiga hunk executable, or one unit of an object file or
+/// link library.
 #[derive(Debug, Clone)]
 pub struct HunkFile {
+    /// The name of the unit, which can be empty. `None` for an executable.
+    pub unit: Option<String>,
     /// The content hunks (CODE, DATA, BSS) in load order.
     pub hunks: Vec<Hunk>,
     /// First hunk index from the header (usually 0).
