@@ -308,17 +308,257 @@ Shifts and rotates in memory also have bits 7-6 set to 11, but bit 11 is 0 for t
 ### 68030
 - MMU, and separate data and instruction caches
 - Same integer instructions as the 68020, without CALLM and RTM
-- New MMU instructions, such as PFLUSHA
+- Its MMU instructions are some of those of the 68851, plus PMOVEFD and the TT0 and TT1 registers. See [MMU instructions](#mmu-instructions-68851-and-68030)
 
 ### 68040
-- Built-in FPU
-- New instructions: MOVE16, and CINV and CPUSH for the caches
+- Built-in FPU. It adds operations that round to single or double, such as FSADD and FDADD, and leaves many of the 68881's to software
+- A different MMU with its own instructions. The 68851 and 68030 ones are gone
+- New instructions: MOVE16, and CINV and CPUSH for the caches. See [68040 and 68060 instructions](#68040-and-68060-instructions)
 - CLR writes once, without reading first
 
 ### 68060
 
 - Two integer pipelines and branch prediction
-- Some instructions, such as MOVEP, are no longer in hardware. They cause an exception, and software emulates them
+- New instructions: HALT, LPSTOP, PLPA and PULSE. PTEST is gone
+- Some instructions are no longer in hardware: MOVEP, CAS2, CHK2, CMP2, and the 64-bit forms of MULU.L, MULS.L, DIVU.L and DIVS.L. They cause an exception, and software emulates them
+
+A later CPU does not have everything that an earlier one has. In dis68k, `CpuSet` holds the CPUs that have an instruction.
+
+On the Amiga, `68040.library` and `68060.library` emulate what those CPUs leave out, so programs can use it. dis68k decodes such instructions for those CPUs too.
+
+### MOVEC control registers
+
+| Code | Register | 68010 | 68020 | 68030 | 68040 | 68060 |
+|------|----------|-------|-------|-------|-------|-------|
+| 000 | SFC | yes | yes | yes | yes | yes |
+| 001 | DFC | yes | yes | yes | yes | yes |
+| 002 | CACR | | yes | yes | yes | yes |
+| 003 | TC | | | | yes | yes |
+| 004, 005 | ITT0, ITT1 | | | | yes | yes |
+| 006, 007 | DTT0, DTT1 | | | | yes | yes |
+| 008 | BUSCR | | | | | yes |
+| 800 | USP | yes | yes | yes | yes | yes |
+| 801 | VBR | yes | yes | yes | yes | yes |
+| 802 | CAAR | | yes | yes | | |
+| 803, 804 | MSP, ISP | | yes | yes | yes | |
+| 805 | MMUSR | | | | yes | |
+| 806, 807 | URP, SRP | | | | yes | yes |
+| 808 | PCR | | | | | yes |
+
+The 68030 reaches its MMU registers with PMOVE instead.
+
+---
+
+## Coprocessor instructions
+
+An opcode word that starts with `1111` (line F) belongs to a coprocessor or to the CPU's own later instructions:
+
+```
+1111_ccc_ttt_mmm_rrr
+     ^^^               Coprocessor: 0 = MMU (68851, 68030), 1 = FPU
+         ^^^           Type
+             ^^^_^^^   EA mode/register
+```
+
+| Type | Instruction | Second word |
+|------|-------------|-------------|
+| 000 | General: the second word says what to do | Command |
+| 001 | Condition: mode 001 is DBcc, 111/010 is TRAPcc.W, 111/011 is TRAPcc.L, 111/100 is TRAPcc, and other modes are Scc | Condition |
+| 010 | Bcc with a 16-bit displacement. The condition is in bits 5-0 | Displacement |
+| 011 | Bcc with a 32-bit displacement | Displacement |
+| 100 | SAVE: control alterable modes and -(An) | |
+| 101 | RESTORE: control modes and (An)+ | |
+
+A displacement counts from the address of the displacement itself. That is the opcode + 2 for Bcc, but the opcode + 4 for DBcc, because the condition word comes first.
+
+---
+
+## FPU instructions
+
+The 68881 and 68882 are coprocessors for the 68020 and 68030. The 68040 and 68060 contain an FPU. The opcode word is `F200` plus the EA for a general instruction, and the top three bits of the second word say which kind it is:
+
+| Bits 15-13 | Instruction |
+|------------|-------------|
+| 000 | Operation between FPU registers. The EA field must be 0 |
+| 010 | Operation with a source in memory or Dn. With format 7 it is FMOVECR |
+| 011 | FMOVE from an FPU register |
+| 100, 101 | FMOVE or FMOVEM to (100) or from (101) FPCR, FPSR and FPIAR |
+| 110, 111 | FMOVEM to (110) or from (111) FP0-FP7 |
+
+`F280 0000` is FNOP: a branch that is never taken.
+
+### Operations (000 and 010)
+
+```
+0r0_sss_ddd_ooooooo
+ ^                     1: the source is the EA
+    ^^^                Source register, or the format of the EA
+        ^^^            Destination register
+            ^^^^^^^    Operation
+```
+
+| Format | Size | Bytes | In Dn |
+|--------|------|-------|-------|
+| 0 | .L longword | 4 | yes |
+| 1 | .S single | 4 | yes |
+| 2 | .X extended | 12 | no |
+| 3 | .P packed decimal | 12 | no |
+| 4 | .W word | 2 | yes |
+| 5 | .D double | 8 | no |
+| 6 | .B byte | 1 | yes |
+
+An extended number has a sign bit, a 15-bit exponent, 16 unused bits and a 64-bit mantissa that includes the integer bit.
+
+| Bits | Operation | Bits | Operation | Bits | Operation | Bits | Operation |
+|------|-----------|------|-----------|------|-----------|------|-----------|
+| 00 | FMOVE | 0D | FATANH | 19 | FCOSH | 24 | FSGLDIV |
+| 01 | FINT | 0E | FSIN | 1A | FNEG | 25 | FREM |
+| 02 | FSINH | 0F | FTAN | 1C | FACOS | 26 | FSCALE |
+| 03 | FINTRZ | 10 | FETOX | 1D | FCOS | 27 | FSGLMUL |
+| 04 | FSQRT | 11 | FTWOTOX | 1E | FGETEXP | 28 | FSUB |
+| 06 | FLOGNP1 | 12 | FTENTOX | 1F | FGETMAN | 30 | FSINCOS (30-37) |
+| 08 | FETOXM1 | 14 | FLOGN | 20 | FDIV | 38 | FCMP |
+| 09 | FTANH | 15 | FLOG10 | 21 | FMOD | 3A | FTST |
+| 0A | FATAN | 16 | FLOG2 | 22 | FADD |  |  |
+| 0C | FASIN | 18 | FABS | 23 | FMUL |  |  |
+
+FSINCOS stores two results. Bits 2-0 are the register for the cosine, and the destination field is the one for the sine. FTST has no destination.
+
+The 68040 and 68060 add these. The second letter gives the precision that the result is rounded to:
+
+| Bits | Operation | Bits | Operation | Bits | Operation |
+|------|-----------|------|-----------|------|-----------|
+| 40 | FSMOVE | 5C | FDABS | 66 | FDADD |
+| 41 | FSSQRT | 5E | FDNEG | 67 | FDMUL |
+| 44 | FDMOVE | 60 | FSDIV | 68 | FSSUB |
+| 45 | FDSQRT | 62 | FSADD | 6C | FDSUB |
+| 58 | FSABS | 63 | FSMUL |  |  |
+| 5A | FSNEG | 64 | FDDIV |  |  |
+
+### FMOVECR
+
+The second word is `010111_ddd_ooooooo`. The offset selects a constant in the FPU's ROM:
+
+| Offset | Constant | Offset | Constant |
+|--------|----------|--------|----------|
+| 00 | pi | 30 | ln(2) |
+| 0B | log10(2) | 31 | ln(10) |
+| 0C | e | 32 | 1 |
+| 0D | log2(e) | 33 | 10 |
+| 0E | log10(e) | 34-3F | 10 to the power 2, 4, 8, ... 4096 |
+| 0F | 0 | | |
+
+### FMOVE to memory (011)
+
+The fields are the same, but the low seven bits are 0 unless the format is packed decimal. Then they are the k-factor, which sets the number of digits:
+
+- Format 3: a signed 7-bit number, written `{#k}`.
+- Format 7: a data register in bits 6-4, written `{Dn}`. Bits 3-0 are 0.
+
+### Control registers (100 and 101)
+
+Bit 12 is FPCR, bit 11 is FPSR and bit 10 is FPIAR. Bits 9-0 are 0. Dn is allowed with one register, and An only with FPIAR alone.
+
+### FMOVEM (110 and 111)
+
+```
+11d_pr_000_llllllll
+  ^                    1: to memory
+    ^                  0: the EA is -(An)
+     ^                 1: the list is in the data register in bits 6-4
+           ^^^^^^^^    List of registers
+```
+
+For `-(An)`, bit 0 is FP0. For the other modes, bit 7 is FP0.
+
+### Conditions
+
+There are 32, in bits 4-0. Bit 5 is 0.
+
+| | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| 00 | F | EQ | OGT | OGE | OLT | OLE | OGL | OR |
+| 08 | UN | UEQ | UGT | UGE | ULT | ULE | NE | T |
+| 10 | SF | SEQ | GT | GE | LT | LE | GL | GLE |
+| 18 | NGLE | NGL | NLE | NLT | NGE | NGT | SNE | ST |
+
+From 10 on, an operand that is not a number causes an exception.
+
+---
+
+## MMU instructions (68851 and 68030)
+
+The 68851 is a coprocessor for the 68020. The 68030 has part of it built in. The opcode word is `F000` plus the EA, and the second word is:
+
+| Second word | Instruction | 68851 | 68030 |
+|-------------|-------------|-------|-------|
+| `000_ppp_rf_00000000` | PMOVE with TT0 (ppp = 2) or TT1 (3) | | yes |
+| `001_000_r0_000fffff` | PLOADR (r = 1) or PLOADW | yes | yes |
+| `001_001_00_00000000` | PFLUSHA | yes | yes |
+| `001_010_00_00000000` | PVALID VAL,EA | yes | |
+| `001_011_00_00000aaa` | PVALID An,EA | yes | |
+| `001_100_0m_mmmfffff` | PFLUSH fc,#mask | yes | yes |
+| `001_101_0m_mmmfffff` | PFLUSHS fc,#mask | yes | |
+| `001_110_0m_mmmfffff` | PFLUSH fc,#mask,EA | yes | yes |
+| `001_111_0m_mmmfffff` | PFLUSHS fc,#mask,EA | yes | |
+| `010_ppp_rf_00000000` | PMOVE with TC, DRP, SRP, CRP, CAL, VAL, SCC or AC (ppp = 0 to 7) | yes | TC, SRP and CRP |
+| `011_ppp_r0_000nnn00` | PMOVE with PSR (0), PCSR (1), BADn (4) or BACn (5) | yes | 0 only, called MMUSR |
+| `100_lll_ra_aaafffff` | PTESTR (r = 1) or PTESTW: fc,EA,#level, and An if the first `a` is 1 | yes | yes |
+| `101_000_00_00000000` | PFLUSHR EA | yes | |
+
+- `r` in PMOVE is 1 to read the register. `f` is 1 for PMOVEFD, which leaves the address translation cache alone. Only the 68030 has it.
+- The mask has four bits on the 68851 and three on the 68030.
+- TC, TT0 and TT1 are longwords, the root pointers (DRP, SRP and CRP) are 8 bytes, CAL, VAL and SCC are bytes, and the rest are words.
+- The 68030 takes only control alterable modes. For PMOVE, the 68851 takes any mode that fits the register.
+
+The function code (`fffff`) has these forms:
+
+| Bits | Meaning |
+|------|---------|
+| 00000 | SFC |
+| 00001 | DFC |
+| 01nnn | Dn |
+| 10nnn | A number from 0 to 7 |
+| 11nnn | A number from 8 to 15 (68851 only) |
+
+The 68851 also has PBcc, PDBcc, PScc, PTRAPcc, PSAVE and PRESTORE, encoded as described in [Coprocessor instructions](#coprocessor-instructions). The 68030 does not. The 16 conditions are BS, BC, LS, LC, SS, SC, AS, AC, WS, WC, IS, IC, GS, GC, CS and CC, numbered from 0. Each tests one bit of PSR, for set (S) or clear (C).
+
+---
+
+## 68040 and 68060 instructions
+
+| Opcode word | Instruction | 68040 | 68060 |
+|-------------|-------------|-------|-------|
+| `4AC8` | HALT | | yes |
+| `4ACC` | PULSE | | yes |
+| `1111_0100_cc_0ss_rrr` | CINVL, CINVP or CINVA | yes | yes |
+| `1111_0100_cc_1ss_rrr` | CPUSHL, CPUSHP or CPUSHA | yes | yes |
+| `F500` + n | PFLUSHN (An) | yes | yes |
+| `F508` + n | PFLUSH (An) | yes | yes |
+| `F510` | PFLUSHAN | yes | yes |
+| `F518` | PFLUSHA | yes | yes |
+| `F548` + n | PTESTW (An) | yes | |
+| `F568` + n | PTESTR (An) | yes | |
+| `F588` + n | PLPAW (An) | | yes |
+| `F5C8` + n | PLPAR (An) | | yes |
+| `F600` + n | MOVE16 (An)+,(xxx).L | yes | yes |
+| `F608` + n | MOVE16 (xxx).L,(An)+ | yes | yes |
+| `F610` + n | MOVE16 (An),(xxx).L | yes | yes |
+| `F618` + n | MOVE16 (xxx).L,(An) | yes | yes |
+| `F620` + n, `1yyy_0000_0000_0000` | MOVE16 (An)+,(Ay)+ | yes | yes |
+| `F800 01C0`, then a word | LPSTOP #status | | yes |
+
+- `cc` selects the caches: 0 is none, 1 is data, 2 is instruction and 3 is both.
+- `ss` is what to work on: 1 is a line, 2 is a page and 3 is the whole cache. 0 is illegal.
+- PFLUSH and PTEST have the same names as on the 68030, but different encodings. A disassembler has to know the CPU.
+
+### Checking against objdump
+
+dis68k and GNU `objdump` 2.47 were compared on 1,667,136 line-F encodings, for the 68020, 68030, 68040 and 68060. Wherever both decode an instruction from a valid encoding, they agree on it, apart from the last point below. The differences are:
+
+- `objdump` accepts some patterns with reserved bits set. dis68k prints these as data.
+- `objdump` does not know some valid forms: PFLUSHS with an address, FMOVEM from a PC-relative address, and PFLUSHR with -(An), (An)+ or an immediate.
+- `objdump` gets the length wrong for FTRAPcc with an immediate and for PMOVE with an 8-byte immediate.
 
 ---
 

@@ -7,7 +7,7 @@ use crate::analysis::strings::StringFinder;
 use crate::hunk::types::{Hunk, HunkFile, HunkType};
 use crate::m68k::instruction::Instruction;
 use crate::symbols::references::{
-    operand_reference, read_pointer, HunkAddress, Reference, Relocations,
+    operand_reference, read_pointer, HunkAddress, Reference, Relocations, Site,
 };
 
 use super::formatter::OperandPart;
@@ -26,8 +26,8 @@ pub(crate) enum ItemKind<'a> {
     Instruction(&'a Instruction),
     /// An entry in a jump table.
     Offset(JumpOffset),
-    /// A longword, possibly a relocated pointer. A pointer can lie in memory
-    /// that the file reserves without giving its contents.
+    /// Numbers, possibly relocated. Those can lie in memory that the file
+    /// reserves without giving its contents.
     Long,
     Word,
     Byte,
@@ -117,7 +117,7 @@ fn collect_references(
     flow: &Flow,
     references: &mut Vec<Reference>,
 ) {
-    // Outside instructions, every relocated longword is a pointer
+    // Outside instructions, every relocated field is a pointer
     let mut pointers = relocations.offsets_from(0).peekable();
     let mut pointers_before = |end: u32, references: &mut Vec<Reference>| {
         while let Some(at) = pointers.next_if(|&at| at < end) {
@@ -177,6 +177,15 @@ fn lay_out_stored<'a>(hunk: &Hunk, flow: &'a Flow, layout: &mut HunkLayout<'a>) 
     layout.items = data.items;
 }
 
+/// The item for a relocated field.
+fn field<'a>(site: Site) -> (ItemKind<'a>, usize) {
+    match site.width {
+        1 => (ItemKind::Byte, 1),
+        2 => (ItemKind::Word, 2),
+        _ => (ItemKind::Long, 4),
+    }
+}
+
 struct DataLayout<'a, 'b> {
     data: &'b [u8],
     relocations: &'b Relocations,
@@ -212,8 +221,8 @@ impl DataLayout<'_, '_> {
                     .filter(|&zero| zero < string_limit)
             });
 
-            let (kind, len) = if self.relocations.contains(at) {
-                (ItemKind::Long, 4)
+            let (kind, len) = if let Some(site) = self.relocations.get(at) {
+                field(site)
             } else if let Some(zero) = string_end {
                 if limit <= zero {
                     open_string = Some(zero);
@@ -266,8 +275,9 @@ fn lay_out_reserved(hunk: &Hunk, layout: &mut HunkLayout<'_>) {
 
     let mut offset = stored_end;
     while offset < end {
-        let (kind, len) = if layout.relocations.contains(offset) {
-            (ItemKind::Long, 4)
+        let (kind, len) = if let Some(site) = layout.relocations.get(offset) {
+            let (kind, len) = field(site);
+            (kind, len as u32)
         } else {
             let next_target = layout.targets.range(offset + 1..).next().copied();
             let next_pointer = layout.relocations.next_after(offset);

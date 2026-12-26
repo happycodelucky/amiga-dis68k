@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use crate::hunk::types::{Hunk, HunkFile, HunkType};
 use crate::m68k::variants::CpuVariant;
@@ -93,7 +94,11 @@ impl Disassembly<'_> {
             after_blank: false,
             options,
         };
-        out.push("; Amiga Hunk Executable Disassembly".to_string());
+        out.push(match hunk_file.unit.as_deref() {
+            None => "; Amiga Hunk Executable Disassembly".to_string(),
+            Some("") => "; Amiga Object File Disassembly".to_string(),
+            Some(name) => format!("; Amiga Object File Disassembly: unit {name}"),
+        });
         out.push(format!("; Hunks: {}", hunk_file.hunks.len()));
         out.push(String::new());
         for hunk in &self.hunks {
@@ -124,6 +129,26 @@ fn write_header(out: &mut Writer<'_>, hunk: &Hunk) {
         for sym in &hunk.symbols {
             out.push(format!(";   ${:08X}  {}", sym.value, sym.name));
         }
+    }
+    let exported = hunk.symbols.iter().filter(|symbol| symbol.exported);
+    let exported = exported.map(|symbol| &symbol.name);
+    let absolute = hunk.absolute_symbols.iter();
+    for name in exported.chain(absolute.map(|symbol| &symbol.name)) {
+        out.push(format!("xdef {name}"));
+    }
+    let mut external: BTreeMap<&str, Option<u32>> = BTreeMap::new();
+    for reference in &hunk.external_references {
+        let common_size = external.entry(&reference.name).or_default();
+        *common_size = (*common_size).max(reference.common_size);
+    }
+    for (name, common_size) in external {
+        out.push(match common_size {
+            Some(size) => format!("xref {name}  ; common, {size} bytes"),
+            None => format!("xref {name}"),
+        });
+    }
+    for symbol in &hunk.absolute_symbols {
+        out.push(format!("{} equ {}", symbol.name, symbol.value));
     }
     out.push(String::new());
 }
@@ -159,6 +184,9 @@ fn write_function(out: &mut Writer<'_>, hunk: usize, function: &Function) {
     } else {
         "; Function".to_string()
     };
+    if function.exported {
+        title.push_str(", exported");
+    }
     if function.address_taken {
         title.push_str(", address taken");
     }

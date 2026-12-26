@@ -1,6 +1,7 @@
 //! Which registers an instruction changes.
 
 use super::addressing::{EffectiveAddress, IndexRegister};
+use super::fpu::FloatOperation;
 use super::instruction::{Instruction, Mnemonic, Operand};
 
 /// The bit for a register in a set: D0-D7 are bits 0-7, A0-A7 bits 8-15.
@@ -43,10 +44,19 @@ pub(crate) fn result_registers(inst: &Instruction) -> u16 {
             [Operand::Ea(_), Operand::RegisterList(mask)] => mask,
             _ => 0,
         },
+        // The translated address replaces the one in An
+        Mnemonic::Plpar | Mnemonic::Plpaw => match inst.operands[..] {
+            [Operand::Ea(EffectiveAddress::AddressIndirect(n))] => {
+                register_bit(IndexRegister::Address(n))
+            }
+            _ => 0,
+        },
         // These write an operand other than the last, or more than one
         Mnemonic::Exg
         | Mnemonic::Link
         | Mnemonic::Dbcc
+        | Mnemonic::Fdbcc
+        | Mnemonic::Pdbcc
         | Mnemonic::Cas
         | Mnemonic::Cas2
         | Mnemonic::Pack
@@ -59,7 +69,20 @@ pub(crate) fn result_registers(inst: &Instruction) -> u16 {
     }
 }
 
-/// Whether an instruction changes nothing but the condition codes.
+/// The operand that an instruction stores its result in, if that is an
+/// effective address.
+pub(crate) fn written_operand(inst: &Instruction) -> Option<usize> {
+    if only_reads(inst.mnemonic) {
+        return None;
+    }
+    // These describe the operand before them
+    let is_part = |op: &Operand| matches!(op, Operand::BitField { .. } | Operand::KFactor(_));
+    let last = inst.operands.iter().rposition(|op| !is_part(op))?;
+    matches!(inst.operands[last], Operand::Ea(_)).then_some(last)
+}
+
+/// Whether an instruction changes no general register and no memory, apart from
+/// address registers that `(An)+` and `-(An)` step along.
 pub(crate) fn only_reads(mnemonic: Mnemonic) -> bool {
     matches!(
         mnemonic,
@@ -73,6 +96,24 @@ pub(crate) fn only_reads(mnemonic: Mnemonic) -> bool {
             | Mnemonic::Tst
             | Mnemonic::Btst
             | Mnemonic::Bftst
+            | Mnemonic::Float(FloatOperation::Fcmp | FloatOperation::Ftst)
+            | Mnemonic::Trapcc
+            | Mnemonic::Ftrapcc
+            | Mnemonic::Ptrapcc
+            | Mnemonic::Frestore
+            | Mnemonic::Prestore
+            | Mnemonic::Pflush
+            | Mnemonic::Pflushs
+            | Mnemonic::Pflushr
+            | Mnemonic::Pflushn
+            | Mnemonic::Ploadr
+            | Mnemonic::Ploadw
+            | Mnemonic::Pvalid
+            | Mnemonic::Cinvl
+            | Mnemonic::Cinvp
+            | Mnemonic::Cpushl
+            | Mnemonic::Cpushp
+            | Mnemonic::Lpstop
     )
 }
 
@@ -82,9 +123,40 @@ mod tests {
     use crate::m68k::decode::decode_instruction;
     use crate::m68k::variants::CpuVariant;
 
-    fn written(words: &[u16]) -> u16 {
+    fn decode(words: &[u16], cpu: CpuVariant) -> Instruction {
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
-        written_registers(&decode_instruction(&bytes, 0, 0, CpuVariant::M68020).unwrap())
+        decode_instruction(&bytes, 0, 0, cpu).unwrap()
+    }
+
+    fn written(words: &[u16]) -> u16 {
+        written_registers(&decode(words, CpuVariant::M68020))
+    }
+
+    #[test]
+    fn coprocessor_instructions() {
+        assert_eq!(written(&[0xF200, 0x4000]), 0); // fmove.l d0,fp0
+        assert_eq!(written(&[0xF200, 0x6000]), 1); // fmove.l fp0,d0
+        assert_eq!(written(&[0xF201, 0xB000]), 2); // fmove.l fpcr,d1
+        assert_eq!(written(&[0xF208, 0x8400]), 0); // fmove.l a0,fpiar
+        assert_eq!(written(&[0xF227, 0xE800]), 0x8000); // fmovem.x d0,-(sp)
+        assert_eq!(written(&[0xF249, 0x000E, 0xFFFC]), 2); // fdbne d1
+        assert_eq!(written(&[0xF241, 0x000F]), 2); // fst.b d1
+        assert_eq!(written(&[0xF210, 0x7C10]), 0); // fmove.p fp0,(a0){d1}
+        assert_eq!(written(&[0xF010, 0x9F31]), 0x0200); // ptestr #1,(a0),#7,a1
+        let plpar = decode(&[0xF5C9], CpuVariant::M68060);
+        assert_eq!(written_registers(&plpar), 0x0200);
+    }
+
+    #[test]
+    fn operand_written() {
+        let operand = |words: &[u16]| written_operand(&decode(words, CpuVariant::M68020));
+        assert_eq!(operand(&[0xF210, 0x7C10]), Some(1)); // fmove.p fp0,(a0){d1}
+        assert_eq!(operand(&[0xF210, 0x4400]), None); // fmove.s (a0),fp0
+        assert_eq!(operand(&[0xF210, 0x6400]), Some(1)); // fmove.s fp0,(a0)
+        assert_eq!(operand(&[0xF327]), Some(0)); // fsave -(sp)
+        assert_eq!(operand(&[0xF35F]), None); // frestore (sp)+
+        assert_eq!(operand(&[0xEAD0, 0x0008]), Some(0)); // bfchg (a0){0:8}
+        assert_eq!(operand(&[0x44D0]), None); // move.w (a0),ccr
     }
 
     #[test]

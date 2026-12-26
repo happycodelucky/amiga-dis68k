@@ -1,6 +1,7 @@
 use super::addressing::{EaClass, EffectiveAddress, IndexRegister};
 use super::instruction::*;
-use super::variants::CpuVariant;
+use super::variants::{CpuSet, CpuVariant};
+use super::{fpu, mmu};
 
 /// Errors during instruction decoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,12 +33,12 @@ impl std::fmt::Display for DecodeError {
 impl std::error::Error for DecodeError {}
 
 /// Internal decode state wrapping a byte slice with position tracking.
-struct DecodeCtx<'a> {
+pub(super) struct DecodeCtx<'a> {
     data: &'a [u8],
     base_address: u32,
     pos: usize,
     start: usize,
-    cpu: CpuVariant,
+    pub(super) cpu: CpuVariant,
     /// Where the extension words of each operand began, in decoding order.
     extension_starts: Vec<usize>,
 }
@@ -71,7 +72,7 @@ impl<'a> DecodeCtx<'a> {
         self.data[self.start..self.pos].to_vec()
     }
 
-    fn read_u16(&mut self) -> Result<u16, DecodeError> {
+    pub(super) fn read_u16(&mut self) -> Result<u16, DecodeError> {
         if self.pos + 2 > self.data.len() {
             return Err(DecodeError::UnexpectedEof {
                 address: self.address(),
@@ -83,7 +84,7 @@ impl<'a> DecodeCtx<'a> {
         Ok(val)
     }
 
-    fn read_u32(&mut self) -> Result<u32, DecodeError> {
+    pub(super) fn read_u32(&mut self) -> Result<u32, DecodeError> {
         if self.pos + 4 > self.data.len() {
             return Err(DecodeError::UnexpectedEof {
                 address: self.address(),
@@ -108,7 +109,7 @@ impl<'a> DecodeCtx<'a> {
     ///
     /// `allowed` lists the modes this instruction accepts. Anything else is
     /// rejected before extension words are read.
-    fn decode_ea(
+    pub(super) fn decode_ea(
         &mut self,
         mode: u8,
         reg: u8,
@@ -164,6 +165,14 @@ impl<'a> DecodeCtx<'a> {
                         }
                         Size::Word => self.read_u16()? as u32,
                         Size::Long => self.read_u32()?,
+                        // The FPU's decoder reads these itself
+                        _ => {
+                            return Err(DecodeError::InvalidEa {
+                                address: self.address(),
+                                mode,
+                                reg,
+                            })
+                        }
                     };
                     Ok(EffectiveAddress::Immediate(imm))
                 }
@@ -384,20 +393,20 @@ impl<'a> DecodeCtx<'a> {
         }
     }
 
-    fn make_inst(
+    pub(super) fn make_inst(
         &self,
         mnemonic: Mnemonic,
         size: Option<Size>,
         condition: Option<Condition>,
         operands: Vec<Operand>,
-        cpu_required: CpuVariant,
+        cpus: impl Into<CpuSet>,
     ) -> Instruction {
         // An addressing mode can need a later CPU than the instruction itself
         let modes = operands.iter().filter_map(|operand| match operand {
-            Operand::Ea(ea) => Some(ea.min_cpu()),
+            Operand::Ea(ea) => Some(CpuSet::from(ea.min_cpu())),
             _ => None,
         });
-        let cpu_required = modes.fold(cpu_required, CpuVariant::max);
+        let cpus = modes.fold(cpus.into(), CpuSet::and);
         Instruction {
             address: self.address(),
             size_bytes: self.bytes_consumed() as u8,
@@ -407,7 +416,7 @@ impl<'a> DecodeCtx<'a> {
             condition,
             extension_offsets: self.extension_offsets(&operands),
             operands,
-            cpu_required,
+            cpus,
         }
     }
 
@@ -467,9 +476,25 @@ pub fn decode_instruction(
         0xC => decode_group_c(&mut ctx, opcode),
         0xD => decode_group_d(&mut ctx, opcode),
         0xE => decode_group_e(&mut ctx, opcode),
-        0xF => Ok(make_dc_word(&ctx, opcode)),
+        0xF => decode_coprocessor(&mut ctx, opcode),
         _ => unreachable!(),
     }
+}
+
+// ─── Group F: coprocessors ───────────────────────────────────────
+
+/// Bits 11-9 are the coprocessor's number: 0 for the MMU and 1 for the FPU.
+/// The 68040 and 68060 have no others, and use their numbers for more
+/// instructions.
+fn decode_coprocessor(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, DecodeError> {
+    let decoded = match (opcode >> 9) & 0x7 {
+        0 => mmu::decode_mmu(ctx, opcode)?,
+        1 => fpu::decode_fpu(ctx, opcode)?,
+        _ => mmu::decode_later(ctx, opcode)?,
+    };
+    // Whatever the other CPUs have is data on this one
+    let decoded = decoded.filter(|inst| inst.cpus.contains(ctx.cpu));
+    Ok(decoded.unwrap_or_else(|| make_dc_word(ctx, opcode)))
 }
 
 fn decode_trap_a(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, DecodeError> {
@@ -538,29 +563,23 @@ fn decode_ori(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Decod
 
     // ORI to CCR
     if mode == 7 && reg == 4 && size == Size::Byte {
-        let imm = ctx.read_u16()? & 0xFF;
+        let imm = read_immediate(ctx, Size::Byte)?;
         return Ok(ctx.make_inst(
             Mnemonic::Ori,
             Some(Size::Byte),
             None,
-            vec![
-                Operand::Ea(EffectiveAddress::Immediate(imm as u32)),
-                Operand::Ccr,
-            ],
+            vec![Operand::Ea(EffectiveAddress::Immediate(imm)), Operand::Ccr],
             CpuVariant::M68000,
         ));
     }
     // ORI to SR
     if mode == 7 && reg == 4 && size == Size::Word {
-        let imm = ctx.read_u16()?;
+        let imm = read_immediate(ctx, Size::Word)?;
         return Ok(ctx.make_inst(
             Mnemonic::Ori,
             Some(Size::Word),
             None,
-            vec![
-                Operand::Ea(EffectiveAddress::Immediate(imm as u32)),
-                Operand::Sr,
-            ],
+            vec![Operand::Ea(EffectiveAddress::Immediate(imm)), Operand::Sr],
             CpuVariant::M68000,
         ));
     }
@@ -585,28 +604,22 @@ fn decode_andi(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Deco
     let reg = (opcode & 0x7) as u8;
 
     if mode == 7 && reg == 4 && size == Size::Byte {
-        let imm = ctx.read_u16()? & 0xFF;
+        let imm = read_immediate(ctx, Size::Byte)?;
         return Ok(ctx.make_inst(
             Mnemonic::Andi,
             Some(Size::Byte),
             None,
-            vec![
-                Operand::Ea(EffectiveAddress::Immediate(imm as u32)),
-                Operand::Ccr,
-            ],
+            vec![Operand::Ea(EffectiveAddress::Immediate(imm)), Operand::Ccr],
             CpuVariant::M68000,
         ));
     }
     if mode == 7 && reg == 4 && size == Size::Word {
-        let imm = ctx.read_u16()?;
+        let imm = read_immediate(ctx, Size::Word)?;
         return Ok(ctx.make_inst(
             Mnemonic::Andi,
             Some(Size::Word),
             None,
-            vec![
-                Operand::Ea(EffectiveAddress::Immediate(imm as u32)),
-                Operand::Sr,
-            ],
+            vec![Operand::Ea(EffectiveAddress::Immediate(imm)), Operand::Sr],
             CpuVariant::M68000,
         ));
     }
@@ -667,28 +680,22 @@ fn decode_eori(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Deco
     let reg = (opcode & 0x7) as u8;
 
     if mode == 7 && reg == 4 && size == Size::Byte {
-        let imm = ctx.read_u16()? & 0xFF;
+        let imm = read_immediate(ctx, Size::Byte)?;
         return Ok(ctx.make_inst(
             Mnemonic::Eori,
             Some(Size::Byte),
             None,
-            vec![
-                Operand::Ea(EffectiveAddress::Immediate(imm as u32)),
-                Operand::Ccr,
-            ],
+            vec![Operand::Ea(EffectiveAddress::Immediate(imm)), Operand::Ccr],
             CpuVariant::M68000,
         ));
     }
     if mode == 7 && reg == 4 && size == Size::Word {
-        let imm = ctx.read_u16()?;
+        let imm = read_immediate(ctx, Size::Word)?;
         return Ok(ctx.make_inst(
             Mnemonic::Eori,
             Some(Size::Word),
             None,
-            vec![
-                Operand::Ea(EffectiveAddress::Immediate(imm as u32)),
-                Operand::Sr,
-            ],
+            vec![Operand::Ea(EffectiveAddress::Immediate(imm)), Operand::Sr],
             CpuVariant::M68000,
         ));
     }
@@ -737,7 +744,7 @@ fn decode_bit_static(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction
     let bit_op = (opcode >> 6) & 0x3;
     let mode = ((opcode >> 3) & 0x7) as u8;
     let reg = (opcode & 0x7) as u8;
-    let bit_num = ctx.read_u16()? & 0xFF;
+    let bit_num = read_immediate(ctx, Size::Byte)?;
 
     let mnemonic = match bit_op {
         0 => Mnemonic::Btst,
@@ -761,7 +768,7 @@ fn decode_bit_static(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction
         None,
         None,
         vec![
-            Operand::Ea(EffectiveAddress::Immediate(bit_num as u32)),
+            Operand::Ea(EffectiveAddress::Immediate(bit_num)),
             Operand::Ea(ea),
         ],
         CpuVariant::M68000,
@@ -876,12 +883,12 @@ fn decode_module(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
             None,
             None,
             vec![Operand::Ea(register)],
-            CpuVariant::M68020,
+            CpuSet::only(CpuVariant::M68020),
         ));
     }
 
     // CALLM #<argument bytes>,<ea>
-    let count = ctx.read_u16()?;
+    let count = read_immediate(ctx, Size::Word)?;
     if count > 0xFF {
         return Ok(make_dc_word(ctx, opcode));
     }
@@ -891,10 +898,10 @@ fn decode_module(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         None,
         None,
         vec![
-            Operand::Ea(EffectiveAddress::Immediate(u32::from(count))),
+            Operand::Ea(EffectiveAddress::Immediate(count)),
             Operand::Ea(ea),
         ],
-        CpuVariant::M68020,
+        CpuSet::only(CpuVariant::M68020),
     ))
 }
 
@@ -966,7 +973,7 @@ fn decode_movep(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Dec
     let dn = ((opcode >> 9) & 0x7) as u8;
     let an = (opcode & 0x7) as u8;
     let op_mode = (opcode >> 6) & 0x3;
-    let disp = ctx.read_u16()? as i16;
+    let disp = read_immediate(ctx, Size::Word)? as i16;
     let size = if (op_mode & 1) != 0 {
         Size::Long
     } else {
@@ -1061,17 +1068,28 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         _ => {}
     }
 
+    // HALT and PULSE (68060) take the place of TAS with An
+    if ctx.cpu == CpuVariant::M68060 && (opcode == 0x4AC8 || opcode == 0x4ACC) {
+        let mnemonic = if opcode == 0x4AC8 {
+            Mnemonic::Halt
+        } else {
+            Mnemonic::Pulse
+        };
+        let cpus = CpuSet::only(CpuVariant::M68060);
+        return Ok(ctx.make_inst(mnemonic, None, None, vec![], cpus));
+    }
+
     // RTD #disp (68010+)
     if opcode == 0x4E74 {
         if !cpu_supports(ctx, CpuVariant::M68010) {
             return Ok(make_dc_word(ctx, opcode));
         }
-        let disp = ctx.read_u16()?;
+        let disp = read_immediate(ctx, Size::Word)?;
         return Ok(ctx.make_inst(
             Mnemonic::Rtd,
             None,
             None,
-            vec![Operand::Ea(EffectiveAddress::Immediate(u32::from(disp)))],
+            vec![Operand::Ea(EffectiveAddress::Immediate(disp))],
             CpuVariant::M68010,
         ));
     }
@@ -1083,12 +1101,12 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
 
     // STOP #imm
     if opcode == 0x4E72 {
-        let imm = ctx.read_u16()?;
+        let imm = read_immediate(ctx, Size::Word)?;
         return Ok(ctx.make_inst(
             Mnemonic::Stop,
             None,
             None,
-            vec![Operand::Ea(EffectiveAddress::Immediate(imm as u32))],
+            vec![Operand::Ea(EffectiveAddress::Immediate(imm))],
             CpuVariant::M68000,
         ));
     }
@@ -1127,14 +1145,14 @@ fn decode_group4(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
     // LINK.W An,#disp
     if (opcode & 0xFFF8) == 0x4E50 {
         let an = (opcode & 0x7) as u8;
-        let disp = ctx.read_u16()? as i16;
+        let disp = read_immediate(ctx, Size::Word)?;
         return Ok(ctx.make_inst(
             Mnemonic::Link,
             Some(Size::Word),
             None,
             vec![
                 Operand::Ea(EffectiveAddress::AddressDirect(an)),
-                Operand::Ea(EffectiveAddress::Immediate(disp as u16 as u32)),
+                Operand::Ea(EffectiveAddress::Immediate(disp)),
             ],
             CpuVariant::M68000,
         ));
@@ -1438,7 +1456,7 @@ fn decode_movec(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Dec
     // Extension word: rrrr_cccc_cccc_cccc
     let ext = ctx.read_u16()?;
     let control = match ControlRegister::from_bits(ext & 0x0FFF) {
-        Some(control) if cpu_supports(ctx, control.min_cpu()) => control,
+        Some(control) if control.cpus().contains(ctx.cpu) => control,
         _ => return Ok(make_dc_word(ctx, opcode)),
     };
     let register = register_operand(extension_register(ext));
@@ -1453,7 +1471,7 @@ fn decode_movec(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, Dec
         Some(Size::Long),
         None,
         operands,
-        control.min_cpu(),
+        control.cpus(),
     ))
 }
 
@@ -1574,7 +1592,7 @@ fn decode_group5(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
             let (size, operands) = match reg {
                 2 => {
                     // TRAPcc.W #imm
-                    let imm = ctx.read_u16()? as u32;
+                    let imm = read_immediate(ctx, Size::Word)?;
                     let operand = Operand::Ea(EffectiveAddress::Immediate(imm));
                     (Some(Size::Word), vec![operand])
                 }
@@ -1743,7 +1761,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         if !cpu_supports(ctx, CpuVariant::M68020) {
             return Ok(make_dc_word(ctx, opcode));
         }
-        let adjustment = ctx.read_u16()?;
+        let adjustment = read_immediate(ctx, Size::Word)?;
         let (src, dst) = if mode == 0 {
             (
                 Operand::Ea(EffectiveAddress::DataDirect(reg)),
@@ -1762,7 +1780,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
             vec![
                 src,
                 dst,
-                Operand::Ea(EffectiveAddress::Immediate(adjustment as u32)),
+                Operand::Ea(EffectiveAddress::Immediate(adjustment)),
             ],
             CpuVariant::M68020,
         ));
@@ -1773,7 +1791,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
         if !cpu_supports(ctx, CpuVariant::M68020) {
             return Ok(make_dc_word(ctx, opcode));
         }
-        let adjustment = ctx.read_u16()?;
+        let adjustment = read_immediate(ctx, Size::Word)?;
         let (src, dst) = if mode == 0 {
             (
                 Operand::Ea(EffectiveAddress::DataDirect(reg)),
@@ -1792,7 +1810,7 @@ fn decode_group8(ctx: &mut DecodeCtx<'_>, opcode: u16) -> Result<Instruction, De
             vec![
                 src,
                 dst,
-                Operand::Ea(EffectiveAddress::Immediate(adjustment as u32)),
+                Operand::Ea(EffectiveAddress::Immediate(adjustment)),
             ],
             CpuVariant::M68020,
         ));
@@ -2494,7 +2512,7 @@ fn decode_size_2bit(bits: u16) -> Result<Size, DecodeError> {
 }
 
 /// The register named by the top four bits of an extension word.
-fn extension_register(ext: u16) -> IndexRegister {
+pub(super) fn extension_register(ext: u16) -> IndexRegister {
     let number = ((ext >> 12) & 0x7) as u8;
     if ext & 0x8000 != 0 {
         IndexRegister::Address(number)
@@ -2503,7 +2521,7 @@ fn extension_register(ext: u16) -> IndexRegister {
     }
 }
 
-fn register_operand(register: IndexRegister) -> Operand {
+pub(super) fn register_operand(register: IndexRegister) -> Operand {
     Operand::Ea(match register {
         IndexRegister::Data(n) => EffectiveAddress::DataDirect(n),
         IndexRegister::Address(n) => EffectiveAddress::AddressDirect(n),
@@ -2520,7 +2538,9 @@ fn cpu_for_mode(mode: u8, reg: u8, original: EaClass) -> CpuVariant {
     }
 }
 
-fn read_immediate(ctx: &mut DecodeCtx<'_>, size: Size) -> Result<u32, DecodeError> {
+/// Read an immediate or a displacement, and record where it is, so that a
+/// relocation there belongs to the operand.
+pub(super) fn read_immediate(ctx: &mut DecodeCtx<'_>, size: Size) -> Result<u32, DecodeError> {
     ctx.extension_starts.push(ctx.bytes_consumed());
     match size {
         Size::Byte => {
@@ -2528,7 +2548,7 @@ fn read_immediate(ctx: &mut DecodeCtx<'_>, size: Size) -> Result<u32, DecodeErro
             Ok((w & 0xFF) as u32)
         }
         Size::Word => Ok(ctx.read_u16()? as u32),
-        Size::Long => ctx.read_u32(),
+        _ => ctx.read_u32(),
     }
 }
 
@@ -2536,7 +2556,7 @@ fn read_immediate(ctx: &mut DecodeCtx<'_>, size: Size) -> Result<u32, DecodeErro
 ///
 /// Any extension words already read are left for the caller to decode next,
 /// so no bytes disappear from the listing.
-fn make_dc_word(ctx: &DecodeCtx<'_>, opcode: u16) -> Instruction {
+pub(super) fn make_dc_word(ctx: &DecodeCtx<'_>, opcode: u16) -> Instruction {
     Instruction {
         address: ctx.address(),
         size_bytes: 2,
@@ -2546,7 +2566,7 @@ fn make_dc_word(ctx: &DecodeCtx<'_>, opcode: u16) -> Instruction {
         condition: None,
         operands: vec![Operand::Ea(EffectiveAddress::Immediate(opcode as u32))],
         extension_offsets: vec![None],
-        cpu_required: CpuVariant::M68000,
+        cpus: CpuVariant::M68000.into(),
     }
 }
 
@@ -2583,9 +2603,17 @@ mod tests {
         // cmpi.l #1,(4,pc) and addi.w #1,d0
         assert_eq!(offsets(&[0x0CBA, 0, 1, 4]), [Some(2), Some(6)]);
         assert_eq!(offsets(&[0x0640, 1]), [Some(2), None]);
-        // btst #1,(4,pc) and btst #1,(a0): the bit number is not recorded
-        assert_eq!(offsets(&[0x083A, 1, 4]), [None, Some(4)]);
-        assert_eq!(offsets(&[0x0810, 1]), [None, None]);
+        // btst #1,(4,pc) and btst #1,(a0)
+        assert_eq!(offsets(&[0x083A, 1, 4]), [Some(2), Some(4)]);
+        assert_eq!(offsets(&[0x0810, 1]), [Some(2), None]);
+        // movep.w (4,a0),d0 and movep.w d0,(4,a0)
+        assert_eq!(offsets(&[0x0108, 4]), [Some(2), None]);
+        assert_eq!(offsets(&[0x0188, 4]), [None, Some(2)]);
+        // link.w a5,#-4, rtd #4, stop #$2000 and pack d0,d1,#1
+        assert_eq!(offsets(&[0x4E55, 0xFFFC]), [None, Some(2)]);
+        assert_eq!(offsets(&[0x4E74, 4]), [Some(2)]);
+        assert_eq!(offsets(&[0x4E72, 0x2000]), [Some(2)]);
+        assert_eq!(offsets(&[0x8340, 1]), [None, None, Some(2)]);
         // movem.l (4,pc),d0 and bfextu (4,pc){0:8},d1
         assert_eq!(offsets(&[0x4CFA, 1, 4]), [Some(4), None]);
         assert_eq!(offsets(&[0xE9FA, 0x1008, 4]), [Some(4), None, None]);
@@ -2846,8 +2874,8 @@ mod tests {
 
     #[test]
     fn decode_unknown_returns_dc() {
-        // F-line trap should be dc.w for now
-        let inst = decode(&[0xF0, 0x00]);
+        // Coprocessor 7 does not exist
+        let inst = decode(&[0xFE, 0x00]);
         assert_eq!(inst.mnemonic, Mnemonic::Dc);
     }
 

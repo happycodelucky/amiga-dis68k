@@ -4,18 +4,23 @@
 
 use std::fmt::Write as _;
 
-use dis68k::{Disassembly, Function, Hunk, HunkAddress, HunkFile, HunkType, Row, RowKind};
+use dis68k::{
+    Disassembly, Function, Hunk, HunkAddress, HunkFile, HunkType, RelocationKind, Row, RowKind,
+};
 
 /// The hunks of a file, without their contents.
 pub fn structure(file: &HunkFile) -> String {
-    let hunks = file.hunks.iter().map(|hunk| object(&hunk_fields(hunk)));
+    let hunks = file
+        .hunks
+        .iter()
+        .map(|hunk| object(&hunk_fields(file, hunk)));
     program(file, hunks)
 }
 
 /// The hunks of a file, each with its disassembly.
 pub fn disassembly(file: &HunkFile, disassembly: &Disassembly<'_>) -> String {
     let hunks = disassembly.hunks.iter().map(|part| {
-        let mut fields = hunk_fields(part.hunk);
+        let mut fields = hunk_fields(file, part.hunk);
         let rows = lines(part.rows.iter().map(row));
         fields.push(("rows", rows));
         fields.push(("end_labels", strings(&part.end_labels)));
@@ -24,13 +29,23 @@ pub fn disassembly(file: &HunkFile, disassembly: &Disassembly<'_>) -> String {
     program(file, hunks)
 }
 
-fn program(file: &HunkFile, hunks: impl Iterator<Item = String>) -> String {
-    let warnings: Vec<_> = file.warnings.iter().map(|w| w.to_string()).collect();
-    let fields = [("warnings", strings(&warnings)), ("hunks", lines(hunks))];
-    object(&fields) + "\n"
+/// An object file or link library, from the JSON of each unit.
+pub fn units(units: Vec<String>) -> String {
+    object(&[("units", lines(units.into_iter()))])
 }
 
-fn hunk_fields(hunk: &Hunk) -> Vec<(&'static str, String)> {
+fn program(file: &HunkFile, hunks: impl Iterator<Item = String>) -> String {
+    let warnings: Vec<_> = file.warnings.iter().map(|w| w.to_string()).collect();
+    let mut fields = Vec::new();
+    fields.extend(file.unit.as_deref().map(|name| ("name", string(name))));
+    fields.push(("warnings", strings(&warnings)));
+    fields.push(("hunks", lines(hunks)));
+    object(&fields)
+}
+
+/// Some fields are only for the units of object files.
+fn hunk_fields(file: &HunkFile, hunk: &Hunk) -> Vec<(&'static str, String)> {
+    let is_unit = file.unit.is_some();
     let kind = match hunk.hunk_type {
         HunkType::Code => "code",
         HunkType::Data => "data",
@@ -38,19 +53,25 @@ fn hunk_fields(hunk: &Hunk) -> Vec<(&'static str, String)> {
         other => other.name(),
     };
     let symbols = hunk.symbols.iter().map(|symbol| {
-        object(&[
+        let mut fields = vec![
             ("offset", symbol.value.to_string()),
             ("name", string(&symbol.name)),
-        ])
+        ];
+        fields.extend(is_unit.then(|| ("exported", symbol.exported.to_string())));
+        object(&fields)
     });
     let relocations = hunk.relocations.iter().map(|group| {
-        object(&[
-            ("target_hunk", group.target_hunk.to_string()),
-            ("pc_relative", group.pc_relative.to_string()),
-            ("offsets", array(group.offsets.iter().map(u32::to_string))),
-        ])
+        let mut fields = vec![("target_hunk", group.target_hunk.to_string())];
+        if is_unit {
+            fields.extend(field_form(group.kind, group.width));
+        } else {
+            let pc_relative = group.kind == RelocationKind::PcRelative;
+            fields.push(("pc_relative", pc_relative.to_string()));
+        }
+        fields.push(("offsets", array(group.offsets.iter().map(u32::to_string))));
+        object(&fields)
     });
-    vec![
+    let mut fields = vec![
         ("index", hunk.index.to_string()),
         ("type", string(kind)),
         ("memory", string(&hunk.memory_type.to_string())),
@@ -60,7 +81,37 @@ fn hunk_fields(hunk: &Hunk) -> Vec<(&'static str, String)> {
         ("has_debug_data", hunk.debug_data.is_some().to_string()),
         ("symbols", array(symbols)),
         ("relocations", array(relocations)),
-    ]
+    ];
+    if is_unit {
+        let absolute = hunk.absolute_symbols.iter().map(|symbol| {
+            object(&[
+                ("name", string(&symbol.name)),
+                ("value", symbol.value.to_string()),
+            ])
+        });
+        let external = hunk.external_references.iter().map(|reference| {
+            let common_size = reference.common_size.map(|size| size.to_string());
+            let mut fields = vec![("name", string(&reference.name))];
+            fields.extend(field_form(reference.kind, reference.width));
+            fields.push(("common_size", common_size.unwrap_or("null".into())));
+            let offsets = reference.offsets.iter().map(u32::to_string);
+            fields.push(("offsets", array(offsets)));
+            object(&fields)
+        });
+        fields.push(("absolute_symbols", array(absolute)));
+        fields.push(("external_references", array(external)));
+    }
+    fields
+}
+
+/// What a relocated field holds, and its size.
+fn field_form(kind: RelocationKind, width: u8) -> [(&'static str, String); 2] {
+    let kind = match kind {
+        RelocationKind::Absolute => "absolute",
+        RelocationKind::PcRelative => "pc_relative",
+        RelocationKind::DataRelative => "data_relative",
+    };
+    [("kind", string(kind)), ("width", width.to_string())]
 }
 
 fn row(row: &Row<'_>) -> String {

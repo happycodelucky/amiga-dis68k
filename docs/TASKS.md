@@ -1,14 +1,14 @@
 # dis68k tasks
 
-Version 1.0 is finished when the listing is correct for real 68000, 68010 and 68020 programs, with code kept apart from data and the right names on OS calls. Reassembly, object files, overlays and everything above the 68020 come after that. Few Amiga games or applications need a later CPU.
+Version 1.0 is finished when the listing is correct for real 68000, 68010 and 68020 programs, with code kept apart from data and the right names on OS calls. Reassembly and overlays come after that. Later CPUs, object files and link libraries were not needed for 1.0, but are done too.
 
 ## Where things stand
 
 | Area | State |
 |---|---|
 | 68000, 68010 and 68020 decoding | Every integer instruction. All 65,536 first words match a separate table for legality, mnemonic and length, and the decoded text agrees with GNU `objdump` |
-| 68030 and later, FPU | Accepted by `--cpu`, but decoded as a 68020 |
-| Hunk files | Executables only |
+| 68030, 68040, 68060, FPU and MMU | Every instruction, including those of the 68851. Wherever GNU `objdump` decodes a valid encoding, the text agrees |
+| Hunk files | Executables, object files and link libraries, but not overlays. Objects and libraries have only been tested with files built by hand |
 | Labels and relocations | Every reference gets a label |
 | Code and data | Told apart by following the program |
 | Library calls | In `test_multi_hunk.exe`, 152 of 157 are named. For 2, either exec or dos can be in A6. The other 3 are in a boot block at `$BE38` that the program writes to disk but never runs. `--entry BE44` decodes it |
@@ -25,10 +25,8 @@ Sizes: S is under about 50 lines, M is one module and L spans several.
 - [ ] T5.1 Reassembly mode (L). Emit real `section` directives, `.s`/`.w`/`.l` on branches (dropped today, so sizes are lost), signed `link` displacements and forced displacement sizes, with no address or hex columns. Symbols that repeat a name, or that match a generated one such as `loc_001A`, must be made unique.
 - [ ] T5.2 Round-trip test (M). Disassemble, assemble with vasm, and compare bytes for every fixture. Needs T5.1. No other check covers as much.
 - [ ] T5.4 Release (S). Licence file, crate metadata, API docs, changelog and prebuilt binaries.
-- [ ] FPU (68881/68882, 68040, 68060).
-- [ ] Per-CPU availability. `CpuVariant` assumes each CPU is a superset of the last. That is untrue for `CALLM` and `RTM` (68020 only, checked as a special case), `MOVEP` on the 68060 and others. Use a set of supported CPUs.
-- [ ] 68030/68040/68060 MMU and cache instructions, `MOVE16`, `LPSTOP`, and the 68060's `HALT` and `PULSE`.
-- [ ] Object files and libraries (`HUNK_UNIT`, `HUNK_LIB`, `HUNK_INDEX`) with `HUNK_EXT` parsed.
+- [ ] Check object files and libraries against real ones (S), such as `amiga.lib` or the output of an Amiga compiler.
+- [ ] External symbols in a `movem` register list and in FPU immediates such as `fmove.s #_x,fp0` (S). An instruction with one prints as data.
 - [ ] Overlay executables, which currently stop at the overlay hunk.
 - [ ] `HUNK_DEBUG` line information. Only the last debug block per hunk is kept today.
 - [ ] WASM front end.
@@ -112,10 +110,30 @@ Encodings with reserved bits set print as data, and so does `MOVEC` with a contr
 
 - [x] T5.3 Entry points, ranges, symbol files, JSON and a useful `--verbose`.
 
+### M6: Later CPUs, object files and libraries
+
+- [x] T6.1 A set of CPUs for each instruction, instead of a first CPU.
+- [x] T6.2 FPU: 68881, 68882, and what the 68040 and 68060 added.
+- [x] T6.3 MMU: 68851, 68030, 68040 and 68060.
+- [x] T6.4 `CINV`, `CPUSH`, `MOVE16`, `LPSTOP`, `HALT`, `PULSE` and the later `MOVEC` registers.
+- [x] T6.5 Object files and link libraries, with `HUNK_EXT` and every relocation type.
+- [x] T6.6 Names for external symbols in operands and data, and library calls through variables such as `_DOSBase`.
+- [x] T6.7 `--unit`, and units in `--hunk-info` and JSON.
+- [x] T6.8 Fixes from the review of M6:
+  - [x] No crash on a load near the end of the 32-bit address range.
+  - [x] A limit on names that a HUNK_INDEX repeats, so a small library cannot fill memory.
+  - [x] The range check of relocations works where `usize` has 32 bits (WebAssembly).
+  - [x] Symbols in bit numbers, `link`, `movep`, `stop`, `rtd`, `pack` and `unpk` no longer turn code into data.
+  - [x] References of type 131 on operands such as `(d16,An)` keep their name.
+  - [x] A relocated source no longer hides the register or variable that is the destination.
+  - [x] `fmovem`, `fsave`, `psave` and `move16` overwrite every byte they write when values are tracked.
+  - [x] Exported variables count as changed by other units.
+
 ## Sources
 
 - LVO order: amitools [`exec`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/exec_lib.fd), [`dos`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/dos_lib.fd), [`graphics`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/graphics_lib.fd) and [`intuition`](https://github.com/cnvogelg/amitools/blob/main/amitools/data/fd/intuition_lib.fd)
 - Hunk rules: amitools [`HunkReader.py`](https://github.com/cnvogelg/amitools/blob/main/amitools/binfmt/hunk/HunkReader.py) and the [hunk format wiki](http://amiga-dev.wikidot.com/file-format:hunk)
+- Object files and libraries: the source of [vlink](http://sun.hasenbraten.de/vlink/) and vasm
 - Encodings: [M68000 Family Programmer's Reference Manual](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf)
 
 # amiga-extract tasks

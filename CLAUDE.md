@@ -2,7 +2,7 @@
 
 Tools for Amiga software, written in Rust. Each is a library crate and a command-line program:
 
-- `dis68k` and `dis68k-cli`: a disassembler. It reads hunk-format files and prints Motorola 68000 assembly
+- `dis68k` and `dis68k-cli`: a disassembler for executables, object files and link libraries. It reads hunk-format files and prints Motorola 680x0 assembly
 - `amiga-extract` and `amiga-extract-cli`: copies files out of ADF and IPF disk images, and converts them to PNG and WAV
 
 ## Rules
@@ -19,14 +19,17 @@ crates/dis68k/src/
   error.rs          — unified Error enum wrapping module errors
   hunk/             — Amiga hunk file format parser
     types.rs        — HunkFile, Hunk, Relocation, Symbol, MemoryType, HunkType
-    parser.rs       — Cursor<'a> + parse_hunk_file()
+    parser.rs       — Cursor<'a> + parse_hunk_file(), for executables
+    object.rs       — parse_object_file(), for object files and link libraries
     error.rs        — HunkError (no std::io dependency)
   m68k/             — 68k instruction decoder
     instruction.rs  — Instruction, Operand, Mnemonic, Size, Condition
     addressing.rs   — EffectiveAddress enum
     decode.rs       — decode_instruction() with two-level dispatch
+    fpu.rs          — FPU instructions
+    mmu.rs          — MMU and cache instructions, and MOVE16
     registers.rs    — which registers an instruction changes
-    variants.rs     — CpuVariant enum
+    variants.rs     — CpuVariant enum, and CpuSet for the CPUs that have an instruction
   analysis/         — what a program does
     flow.rs         — finds code by following control flow, and reads jump tables
     strings.rs      — finds and quotes text
@@ -85,15 +88,16 @@ crates/amiga-extract-cli/src/
 3. A branch goes to `instruction_address + 2 + displacement`.
 4. In ADDQ, SUBQ and shift counts, a 3-bit value of 0 means 8.
 5. The bits of a MOVEM register list are in reverse order for `-(An)`.
-6. AmigaDOS tracks store odd bits before even bits. Sensible Software's store even before odd, and number the sides the other way round.
-7. Names on a disk are untrusted, and can differ only in case. Write files only to paths from `PathAllocator`.
+6. Relocation IDs `0x3F7` and `0x3FD` have a different layout in object files than in executables.
+7. AmigaDOS tracks store odd bits before even bits. Sensible Software's store even before odd, and number the sides the other way round.
+8. Names on a disk are untrusted, and can differ only in case. Write files only to paths from `PathAllocator`.
 
 ## Reference
 
 In `docs/research/`:
 
 - `amiga-hunk-format.md`: the hunk file format
-- `m68k-instruction-set.md`: 68k encodings, addressing modes and differences between CPUs
+- `m68k-instruction-set.md`: 68k, FPU and MMU encodings, addressing modes and differences between CPUs
 - `amiga-system-symbols.md`: LVO tables for exec, dos, intuition and graphics
 - `sensible-disk-format.md`: tracks and directory of Cannon Fodder's disks
 

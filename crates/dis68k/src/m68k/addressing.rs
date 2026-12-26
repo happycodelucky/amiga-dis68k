@@ -139,7 +139,7 @@ impl EffectiveAddress {
         )
     }
 
-    /// Returns the minimum CPU variant required for this addressing mode.
+    /// The first CPU with this addressing mode. All later ones have it too.
     pub fn min_cpu(&self) -> super::variants::CpuVariant {
         use super::variants::CpuVariant;
         match self {
@@ -174,6 +174,7 @@ pub(crate) struct EaClass(u16);
 
 impl EaClass {
     pub(crate) const DATA_REGISTER: Self = EaClass(1 << 0);
+    pub(crate) const ADDRESS_REGISTER: Self = EaClass(1 << 1);
     pub(crate) const POSTINCREMENT: Self = EaClass(1 << 3);
     pub(crate) const PREDECREMENT: Self = EaClass(1 << 4);
     pub(crate) const PC_RELATIVE: Self = EaClass(0b11 << 9);
@@ -201,6 +202,10 @@ impl EaClass {
 
     pub(crate) const fn or(self, other: Self) -> Self {
         EaClass(self.0 | other.0)
+    }
+
+    pub(crate) const fn without(self, other: Self) -> Self {
+        EaClass(self.0 & !other.0)
     }
 
     pub(crate) fn contains(self, mode: u8, reg: u8) -> bool {

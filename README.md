@@ -66,9 +66,9 @@ The `amiga-extract` crate does the same for the contents of an image as `&[u8]`.
 
 ## dis68k
 
-A disassembler for Amiga executables. It reads programs in the Amiga hunk format and prints Motorola 68000 assembly, with labels, the names of the OS functions they call, and data kept apart from code.
+A disassembler for Amiga executables, object files and link libraries. It reads the Amiga hunk format and prints Motorola 68000 assembly, with labels, the names of the OS functions they call, and data kept apart from code.
 
-It handles 68000, 68010 and 68020 programs. You can use it from the command line or as a Rust library.
+It handles every CPU from the 68000 to the 68060, with the FPU and MMU. You can use it from the command line or as a Rust library.
 
 ### What it does
 
@@ -77,6 +77,7 @@ It handles 68000, 68010 and 68020 programs. You can use it from the command line
 - Labels everything the program refers to, across hunks, using the program's own symbols where it has them.
 - Marks where functions start and lists their callers.
 - Prints strings as text and collapses runs of repeated bytes.
+- Reads object files and link libraries, and shows the symbols that each unit defines and needs.
 - Lists the hunks of a file, with their memory types, relocations and symbols.
 
 ### Usage
@@ -85,13 +86,14 @@ It handles 68000, 68010 and 68020 programs. You can use it from the command line
 dis68k [OPTIONS] <input-file>
 
 Arguments:
-  <input-file>              Amiga hunk executable to disassemble
+  <input-file>              Amiga executable, object file or link library
 
 Options:
   -o, --output <file>       Write output to file (default: stdout)
   -c, --cpu <variant>       CPU variant: 68000, 68010, 68020, 68030, 68040, 68060
                             (default: 68000)
       --hunk-info           Show hunk structure info only (no disassembly)
+  -u, --unit <name>         Use only this unit of an object file or link library
   -e, --entry <address>     Also look for code at this address. Can be repeated
   -r, --range <range>       Print only this part of the program. Can be repeated
   -s, --symbols <file>      Read names for addresses from a file
@@ -180,6 +182,21 @@ dis68k --symbols names.txt program.exe
 1:0040 screen_buffer   # in hunk 1
 ```
 
+#### Object files and link libraries
+
+These hold one or more units, one for each source file. A listing has all of them, one after the other. `--unit` picks one by name, or by its number in `--hunk-info`:
+
+```sh
+dis68k --hunk-info amiga.lib
+dis68k --unit printf.o amiga.lib
+```
+
+`xdef` and `xref` lines show what a unit defines for others and needs from them. Operands use the names of external symbols, as in `jsr _printf`. `--entry`, `--range` and `--symbols` work on one unit, so they need `--unit` if the file has several.
+
+#### CPUs
+
+Choose the CPU with `--cpu`. The same word can be a different instruction on another CPU, or none. FPU instructions decode from the 68020 on.
+
 #### JSON
 
 `--json` writes the same information for other programs to read. For example, this lists every named library call:
@@ -193,9 +210,12 @@ All offsets and sizes are decimal numbers of bytes. With `--hunk-info`, the hunk
 | Object | Fields |
 |--------|--------|
 | Program | `warnings`, `hunks` |
+| Object file or library | `units`: each has the fields of a program, and a `name` |
 | Hunk | `index`, `type` (`code`, `data` or `bss`), `memory`, `name`, `size`, `stored_size`, `has_debug_data`, `symbols`, `relocations`, `rows`, `end_labels` (labels after the last byte) |
 | Row | `offset`, `size`, `kind` (`instruction`, `data`, `text`, `fill` or `reserved`), `bytes` (empty for a fill), `labels`, `inner_symbols` (symbols inside the row), `mnemonic`, `operands`, `comments`, `unnamed_call` (a library call that could not be named), `function` |
 | Function, or `null` | `entry`, `address_taken`, `callers` (each a `hunk` and an `offset`) |
+
+Hunks in a unit differ a little. Each of the `symbols` also has `exported`. The `relocations` have a `kind` (`absolute`, `pc_relative` or `data_relative`) and a `width` in bytes instead of `pc_relative`. There are two more fields: `absolute_symbols` (each a `name` and a `value`) and `external_references` (each a `name`, `kind`, `width`, `common_size` and `offsets`).
 
 ### Using the library
 
@@ -207,6 +227,11 @@ use dis68k::{parse_hunk_file, decode_instruction, CpuVariant};
 // Parse a hunk file
 let data = std::fs::read("program.exe").unwrap();
 let hunk_file = parse_hunk_file(&data).unwrap();
+
+// Object files and link libraries have a hunk file for each unit
+if let Ok(units) = dis68k::parse_object_file(&data) {
+    println!("{} units", units.len());
+}
 
 // Decode a single instruction from raw bytes
 let code = &[0x4E, 0x75]; // RTS
@@ -229,8 +254,8 @@ for row in &result.hunks[0].rows {
 
 ### Limitations
 
-- `--cpu` accepts 68030, 68040 and 68060, but decodes them as a 68020 without `CALLM` and `RTM`. FPU, MMU and cache instructions print as `dc.w`.
-- Object files, link libraries and overlay programs are not supported.
+- Overlay programs are not supported.
+- Object files and link libraries have only been tested with files built by hand, not with the output of an Amiga compiler.
 - The output is for reading. An assembler will not accept it as it is.
 
 [docs/TASKS.md](docs/TASKS.md) lists the known gaps and what is planned.

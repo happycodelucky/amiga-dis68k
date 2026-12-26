@@ -685,3 +685,129 @@ fn every_byte_is_listed_once_in_random_programs() {
         }
     }
 }
+
+#[test]
+fn addresses_near_the_end_of_32_bits() {
+    // movea.l #start+$7FFFFFFF,a0; adda.l #distance,a0; move.l (a0),d0; rts
+    for distance in 0x7FF8..=0x7FFFu16 {
+        let words = [
+            0x207C,
+            0x7FFF,
+            0xFFFF,
+            0xD1FC,
+            0x7FFF,
+            0x8000 | distance,
+            0x2010,
+            0x4E75,
+        ];
+        let lines = lines(&[TestHunk {
+            relocations: &[(0, 2)],
+            ..code(&words)
+        }]);
+        assert!(lines.contains(&"move.l (a0),d0".to_string()), "{lines:?}");
+    }
+}
+
+/// A relocation in one operand says nothing about the other.
+#[test]
+fn destination_beside_a_relocated_source() {
+    let words = [
+        0x4BF9, 0x00DF, 0xF000, // 00 lea    $DFF000,a5
+        0x2B7C, 0x0000, 0x0010, 0x0080, // 06 move.l #copper,(128,a5)
+        0x4E75, //                 0E rts
+        0xFFFF, 0xFFFE, //         10
+    ];
+    let relocated = TestHunk {
+        relocations: &[(0, 8)],
+        ..code(&words)
+    };
+    assert_eq!(comments(&[relocated]), ["custom chips", "COP1LCH"]);
+
+    // The name of a library in a local variable
+    let mut words = vec![
+        0x4E55, 0xFFF8, // 00 link    a5,#-8
+        0x2B7C, 0x0000, 0x0020, 0xFFFC, // 04 move.l #name,(-4,a5)
+        0x226D, 0xFFFC, // 0C movea.l (-4,a5),a1
+        0x2C78, 0x0004, // 10 movea.l 4.w,a6
+        0x4EAE, 0xFDD8, // 14 jsr     -552(a6)
+        0x2C40, //         18 movea.l d0,a6
+        0x4EAE, 0xFFE2, // 1A jsr     -30(a6)
+        0x4E75, //         1E rts
+    ];
+    words.extend(text("dos.library\0"));
+    let local = TestHunk {
+        relocations: &[(0, 6)],
+        ..code(&words)
+    };
+    assert_eq!(comments(&[local]), ["_LVOOpenLibrary", "_LVOOpen"]);
+}
+
+/// Open the library whose name is in the variable at -16(a5), after `store` has
+/// written near it. `store` takes up six bytes.
+fn library_after(store: [u16; 3]) -> Vec<String> {
+    let mut words = vec![
+        0x4E55, 0xFF00, // 00 link    a5,#-256
+        0x41FA, 0x0022, // 04 lea     name(pc),a0
+        0x2B48, 0xFFF0, // 08 move.l  a0,(-16,a5)
+    ];
+    words.extend(store); // 0C
+    words.extend([
+        0x226D, 0xFFF0, // 12 movea.l (-16,a5),a1
+        0x2C78, 0x0004, // 16 movea.l 4.w,a6
+        0x4EAE, 0xFDD8, // 1A jsr     -552(a6)
+        0x2C40, //         1E movea.l d0,a6
+        0x4EAE, 0xFFE2, // 20 jsr     -30(a6)
+        0x4E5D, 0x4E75, // 24 unlk    a5; rts
+    ]);
+    words.extend(text("dos.library\0"));
+    comments(&[code(&words)])
+}
+
+#[test]
+fn coprocessors_overwrite_variables() {
+    let known = ["_LVOOpenLibrary", "_LVOOpen"];
+    let unknown = ["_LVOOpenLibrary"];
+    // fmovem.x fp0-fp2,(d,a5) writes 36 bytes, and fp0-fp1 24
+    assert_eq!(library_after([0xF22D, 0xF0E0, 0xFFD0]), unknown);
+    assert_eq!(library_after([0xF22D, 0xF0C0, 0xFFD0]), known);
+    // fmovem.x d0,(-104,a5) writes up to 96, and fmove.x fp0,(-24,a5) 12
+    assert_eq!(library_after([0xF22D, 0xF800, 0xFF98]), unknown);
+    assert_eq!(library_after([0xF22D, 0x6800, 0xFFE8]), unknown);
+    assert_eq!(library_after([0xF22D, 0x6800, 0xFFE4]), known);
+    // fsave (-200,a5); nop
+    assert_eq!(library_after([0xF32D, 0xFF38, 0x4E71]), unknown);
+}
+
+/// A variable in memory that the program reserves, next to one that an FPU
+/// instruction writes.
+#[test]
+fn coprocessors_overwrite_memory() {
+    let calls = |target: u16| {
+        let mut words = vec![
+            0x43FA, 0x0026, // 00 lea     name(pc),a1
+            0x23C9, 0x0000, 0x000C, // 04 move.l  a1,variable
+            0xF239, 0x7400, 0x0000, target, // 0A fmove.d fp0,target
+            0x2279, 0x0000, 0x000C, // 12 movea.l variable,a1
+            0x2C78, 0x0004, // 18 movea.l 4.w,a6
+            0x4EAE, 0xFDD8, // 1C jsr     -552(a6)
+            0x2C40, //         20 movea.l d0,a6
+            0x4EAE, 0xFFE2, // 22 jsr     -30(a6)
+            0x4E75, //         26 rts
+        ];
+        words.extend(text("dos.library\0"));
+        let bss = TestHunk {
+            kind: BSS,
+            alloc: Some(16),
+            ..Default::default()
+        };
+        let program = TestHunk {
+            relocations: &[(1, 6), (1, 14), (1, 20)],
+            ..code(&words)
+        };
+        comments(&[program, bss])
+    };
+    // 8 bytes from 4 end before the variable at 12, and 8 bytes from 8 do not
+    assert_eq!(calls(4), ["_LVOOpenLibrary", "_LVOOpen"]);
+    assert_eq!(calls(8), ["_LVOOpenLibrary"]);
+    assert_eq!(calls(16), ["_LVOOpenLibrary", "_LVOOpen"]);
+}

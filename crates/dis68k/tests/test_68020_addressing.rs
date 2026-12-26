@@ -38,7 +38,7 @@ fn test_scaled_index_x2() {
 
     assert_eq!(inst.mnemonic, Mnemonic::Lea);
     assert_eq!(inst.size_bytes, 4);
-    assert_eq!(inst.cpu_required, CpuVariant::M68020);
+    assert_eq!(inst.cpus.first(), Some(CpuVariant::M68020));
 
     // Verify it's a base displacement EA
     match &inst.operands[0] {

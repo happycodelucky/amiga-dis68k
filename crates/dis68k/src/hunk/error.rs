@@ -12,7 +12,7 @@ pub enum HunkError {
         needed: usize,
         available: usize,
     },
-    /// File does not start with the HUNK_HEADER magic (0x000003F3).
+    /// File does not start with the hunk type that was expected.
     BadMagic { found: u32 },
     /// Encountered an unrecognized hunk type ID.
     UnknownHunkType { raw: u32, offset: usize },
@@ -42,7 +42,7 @@ impl fmt::Display for HunkError {
             HunkError::BadMagic { found } => {
                 write!(
                     f,
-                    "not an Amiga executable: expected magic 0x000003F3, found 0x{found:08X}"
+                    "not an Amiga executable, object file or link library: it starts with 0x{found:08X}"
                 )
             }
             HunkError::UnknownHunkType { raw, offset } => {
