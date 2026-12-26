@@ -21,8 +21,7 @@ pub struct FormattedInstruction {
 /// The parts of an operand that can hold an address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperandPart {
-    /// A branch target, an absolute address, an immediate, or the displacement
-    /// of a PC-relative or 68020 full-format operand.
+    /// A branch target, an absolute address, an immediate, or a displacement.
     Main,
     /// The outer displacement of a 68020 memory-indirect operand.
     Outer,
@@ -74,6 +73,10 @@ pub fn format_instruction_with_names(
                 | Mnemonic::Bsr
                 | Mnemonic::Bcc
                 | Mnemonic::Dbcc
+                | Mnemonic::Fbcc
+                | Mnemonic::Fdbcc
+                | Mnemonic::Pbcc
+                | Mnemonic::Pdbcc
                 | Mnemonic::Jmp
                 | Mnemonic::Jsr
                 | Mnemonic::Nop
@@ -106,10 +109,10 @@ pub fn format_instruction_with_names(
 }
 
 fn format_operands(inst: &Instruction, names: OperandNames<'_>) -> String {
-    // BitField operands concatenate directly (no comma) to the preceding operand
+    // These follow the preceding operand without a comma
     let mut result = String::new();
     for (i, op) in inst.operands.iter().enumerate() {
-        if i > 0 && !matches!(op, Operand::BitField { .. }) {
+        if i > 0 && !matches!(op, Operand::BitField { .. } | Operand::KFactor(_)) {
             result.push(',');
         }
         result.push_str(&format_operand(op, inst, &|part| names(i, part)));
@@ -122,10 +125,8 @@ fn format_operand(
     inst: &Instruction,
     name: &dyn Fn(OperandPart) -> Option<String>,
 ) -> String {
-    // Branch target = PC + 2 + displacement
-    // (PC is address of opcode word + 2 at the time displacement is applied)
     let branch_target = |displacement: i64| {
-        let target = i64::from(inst.address) + 2 + displacement;
+        let target = i64::from(inst.branch_base()) + displacement;
         name(OperandPart::Main).unwrap_or_else(|| format!("${:08X}", target as u32))
     };
     match op {
@@ -136,7 +137,10 @@ fn format_operand(
         Operand::Ea(ea) => format_ea(ea, name),
         Operand::RegisterList(mask) => format_register_list(*mask, inst),
         Operand::QuickImmediate(n) => format!("#{n}"),
-        Operand::MoveqImmediate(n) => format!("#{n}"),
+        Operand::MoveqImmediate(n) => match name(OperandPart::Main) {
+            Some(name) => format!("#{name}"),
+            None => format!("#{n}"),
+        },
         Operand::Displacement8(d) => branch_target(i64::from(*d)),
         Operand::Displacement16(d) => branch_target(i64::from(*d)),
         Operand::Displacement32(d) => branch_target(i64::from(*d)),
@@ -148,6 +152,24 @@ fn format_operand(
         Operand::DataRegisterPair(first, second) => format!("d{first}:d{second}"),
         Operand::IndirectPair(first, second) => format!("({first}):({second})"),
         Operand::ControlRegister(register) => register.name().to_string(),
+        Operand::FloatRegister(n) => format!("fp{n}"),
+        Operand::FloatRegisterPair(first, second) => format!("fp{first}:fp{second}"),
+        Operand::FloatRegisterList(0) => "#0".to_string(),
+        Operand::FloatRegisterList(list) => {
+            let mut parts = Vec::new();
+            format_reg_range(&mut parts, u16::from(*list), "fp");
+            parts.join("/")
+        }
+        Operand::FloatRegisterListIn(n) => format!("d{n}"),
+        Operand::FloatControl(registers) => registers.names().collect::<Vec<_>>().join("/"),
+        Operand::WideImmediate(bits) => {
+            let digits = inst.size.map_or(0, |size| size.bytes() as usize * 2);
+            format!("#${bits:0digits$X}")
+        }
+        Operand::KFactor(KFactor::Immediate(n)) => format!("{{#{n}}}"),
+        Operand::KFactor(KFactor::Register(n)) => format!("{{d{n}}}"),
+        Operand::MmuRegister(register) => register.name(),
+        Operand::Caches(caches) => caches.name().to_string(),
     }
 }
 
@@ -192,7 +214,7 @@ fn format_ea(ea: &EffectiveAddress, name: &dyn Fn(OperandPart) -> Option<String>
             } else {
                 format!("a{n}")
             };
-            format!("({disp},{reg})")
+            format!("({},{reg})", named_or(i32::from(*disp)))
         }
         EffectiveAddress::AddressIndex {
             reg,
@@ -206,6 +228,7 @@ fn format_ea(ea: &EffectiveAddress, name: &dyn Fn(OperandPart) -> Option<String>
             } else {
                 format!("a{reg}")
             };
+            let displacement = named_or(i32::from(*displacement));
             let idx = index_reg.to_string();
             let sz = index_size.suffix();
             if *scale > 1 {
@@ -214,7 +237,10 @@ fn format_ea(ea: &EffectiveAddress, name: &dyn Fn(OperandPart) -> Option<String>
                 format!("({displacement},{base},{idx}{sz})")
             }
         }
-        EffectiveAddress::AbsoluteShort(addr) => format!("(${addr:04X}).w"),
+        EffectiveAddress::AbsoluteShort(addr) => match name(OperandPart::Main) {
+            Some(name) => format!("({name}).w"),
+            None => format!("(${addr:04X}).w"),
+        },
         EffectiveAddress::AbsoluteLong(addr) => {
             name(OperandPart::Main).unwrap_or_else(|| format!("${addr:08X}"))
         }
@@ -464,7 +490,7 @@ mod tests {
             condition: None,
             extension_offsets: vec![None; operands.len()],
             operands,
-            cpu_required: CpuVariant::M68000,
+            cpus: CpuVariant::M68000.into(),
         }
     }
 
@@ -527,7 +553,16 @@ mod tests {
     #[test]
     fn names_replace_addresses() {
         let text = |operand: Operand, name: Option<&str>| {
-            let inst = make_inst(Mnemonic::Jsr, None, vec![operand]);
+            // Where a branch counts from depends on its length
+            let size_bytes = match operand {
+                Operand::Displacement16(_) => 4,
+                Operand::Displacement32(_) => 6,
+                _ => 2,
+            };
+            let inst = Instruction {
+                size_bytes,
+                ..make_inst(Mnemonic::Jsr, None, vec![operand])
+            };
             let names = |_, part| {
                 name.filter(|_| part == OperandPart::Main)
                     .map(str::to_string)

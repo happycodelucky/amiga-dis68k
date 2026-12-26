@@ -35,9 +35,6 @@ enum Expect {
     /// Mnemonic (without condition or size) and length in words, given that
     /// every extension word is zero.
     Inst(&'static str, u16),
-    /// A real instruction that is not implemented yet (the FPU).
-    /// It must come out as data, never as some other instruction.
-    Pending,
 }
 use Expect::*;
 
@@ -60,8 +57,8 @@ fn ea(mode: u16, reg: u16, size: u16, allowed: u16) -> Option<u16> {
     })
 }
 
-/// `cpu` is 0 for the 68000, 1 for the 68010, 2 for the 68020 and 3 for the
-/// 68030.
+/// `cpu` is 0 for the 68000, 1 for the 68010, 2 for the 68020, 3 for the
+/// 68030, 4 for the 68040 and 5 for the 68060.
 fn expected(op: u16, cpu: u8) -> Expect {
     let (is_010, is_020) = (cpu >= 1, cpu >= 2);
     let (mode, reg) = ((op >> 3) & 7, op & 7);
@@ -148,6 +145,8 @@ fn expected(op: u16, cpu: u8) -> Expect {
             0x4E76 => Inst("trapv", 1),
             0x4E77 => Inst("rtr", 1),
             0x4AFC => Inst("illegal", 1),
+            0x4AC8 if cpu == 5 => Inst("halt", 1),
+            0x4ACC if cpu == 5 => Inst("pulse", 1),
             0x4808..=0x480F if is_020 => Inst("link", 3),
             0x4840..=0x4847 => Inst("swap", 1),
             0x4848..=0x484F => added(is_010, Inst("bkpt", 1)),
@@ -270,7 +269,64 @@ fn expected(op: u16, cpu: u8) -> Expect {
             };
             with_ea(fields[which], 2, allowed, 1)
         }
-        0xF if is_020 => Pending, // coprocessors
+        0xF if is_020 => expected_line_f(op, cpu),
+        _ => Illegal,
+    }
+}
+
+/// Line F from the 68020 on. The second word of most MMU instructions cannot
+/// be zero, so those are in `coprocessors.rs`.
+fn expected_line_f(op: u16, cpu: u8) -> Expect {
+    let (mode, reg) = ((op >> 3) & 7, op & 7);
+    let with_ea = |name, allowed, extra| match ea(mode, reg, 2, allowed) {
+        Some(words) => Inst(name, 1 + words + extra),
+        None => Illegal,
+    };
+    // cpDBcc, cpTRAPcc and cpScc share an opcode, and have a condition word
+    let conditional = |db, trap, s| match (mode, reg) {
+        (1, _) => Inst(db, 3),
+        (7, 2) => Inst(trap, 3),
+        (7, 3) => Inst(trap, 4),
+        (7, 4) => Inst(trap, 2),
+        _ => with_ea(s, DATA_ALT, 1),
+    };
+    let pmmu = cpu == 2;
+    let on_chip_mmu = cpu >= 4;
+    match op {
+        // The 68851
+        0xF040..=0xF07F if pmmu => conditional("pdb", "ptrap", "ps"),
+        0xF080..=0xF08F if pmmu => Inst("pb", 2),
+        0xF0C0..=0xF0CF if pmmu => Inst("pb", 3),
+        0xF100..=0xF13F if pmmu => with_ea("psave", CTRL_ALT | PRE, 0),
+        0xF140..=0xF17F if pmmu => with_ea("prestore", CTRL | POST, 0),
+        // The FPU. A zero second word is FMOVE.X FP0,FP0
+        0xF200 => Inst("fmove", 2),
+        0xF240..=0xF27F => conditional("fdb", "ftrap", "fs"),
+        0xF280 => Inst("fnop", 2),
+        0xF281..=0xF29F => Inst("fb", 2),
+        0xF2C0..=0xF2DF => Inst("fb", 3),
+        0xF300..=0xF33F => with_ea("fsave", CTRL_ALT | PRE, 0),
+        0xF340..=0xF37F => with_ea("frestore", CTRL | POST, 0),
+        // Caches: bits 4-3 are the scope, and 0 is reserved
+        0xF400..=0xF4FF if on_chip_mmu => match op & 0x38 {
+            0x08 => Inst("cinvl", 1),
+            0x10 => Inst("cinvp", 1),
+            0x18 => Inst("cinva", 1),
+            0x28 => Inst("cpushl", 1),
+            0x30 => Inst("cpushp", 1),
+            0x38 => Inst("cpusha", 1),
+            _ => Illegal,
+        },
+        0xF500..=0xF507 if on_chip_mmu => Inst("pflushn", 1),
+        0xF508..=0xF50F if on_chip_mmu => Inst("pflush", 1),
+        0xF510..=0xF517 if on_chip_mmu => Inst("pflushan", 1),
+        0xF518..=0xF51F if on_chip_mmu => Inst("pflusha", 1),
+        0xF548..=0xF54F if cpu == 4 => Inst("ptestw", 1),
+        0xF568..=0xF56F if cpu == 4 => Inst("ptestr", 1),
+        0xF588..=0xF58F if cpu == 5 => Inst("plpaw", 1),
+        0xF5C8..=0xF5CF if cpu == 5 => Inst("plpar", 1),
+        // The other form needs bit 15 of its second word
+        0xF600..=0xF61F if on_chip_mmu => Inst("move16", 3),
         _ => Illegal,
     }
 }
@@ -296,10 +352,7 @@ fn sweep(cpu: CpuVariant, level: u8) {
             Ok(inst) => Inst(inst.mnemonic.name(), inst.size_bytes as u16 / 2),
             Err(_) => Illegal,
         };
-        let wanted = match expected(op, level) {
-            Pending => Illegal,
-            other => other,
-        };
+        let wanted = expected(op, level);
         if actual != wanted {
             failures
                 .entry(format!("expected {wanted:?}, decoded {actual:?}"))
@@ -333,40 +386,60 @@ fn every_68020_opcode() {
     sweep(CpuVariant::M68020, 2);
 }
 
-/// The same integer set without CALLM and RTM.
+/// The same integer set without CALLM and RTM, and part of the 68851.
 #[test]
 fn every_68030_opcode() {
     sweep(CpuVariant::M68030, 3);
 }
 
-/// `cpu_required` must be the first CPU that decodes the bytes the same way.
 #[test]
-fn cpu_required_is_the_first_that_decodes_it() {
-    const CPUS: [CpuVariant; 3] = [CpuVariant::M68000, CpuVariant::M68010, CpuVariant::M68020];
+fn every_68040_opcode() {
+    sweep(CpuVariant::M68040, 4);
+}
+
+#[test]
+fn every_68060_opcode() {
+    sweep(CpuVariant::M68060, 5);
+}
+
+/// Every CPU in `cpus` must decode the bytes, and no other the same way.
+#[test]
+fn cpus_are_those_that_decode_it() {
     // Zero, scaled index, full format, a 68020 control register, 64-bit
-    // multiply, and MOVES or CHK2 with an address register
-    for ext in [0u16, 0x0204, 0x0170, 0x0002, 0x1402, 0x9800] {
+    // multiply, and MOVES or CHK2 with an address register. Then CAAR, a
+    // 68040 and a 68060 control register, FSIN, FSADD, and PMOVE with CRP,
+    // the status register and TT0
+    let exts = [
+        0u16, 0x0204, 0x0170, 0x0002, 0x1402, 0x9800, 0x0802, 0x0805, 0x0808, 0x000E, 0x0062,
+        0x4C00, 0x6200, 0x0900, 0x2400, 0x30F0, 0x8211,
+    ];
+    for ext in exts {
         for op in 0..=0xFFFFu16 {
             let mut bytes = op.to_be_bytes().to_vec();
             bytes.extend(ext.to_be_bytes());
             bytes.extend(ext.to_be_bytes());
             bytes.extend([0u8; 20]);
-            let on = |cpu| {
+            let decoded = CpuVariant::ALL.map(|cpu| {
                 let inst = decode_instruction(&bytes, 0, 0, cpu).ok()?;
                 (inst.mnemonic != Mnemonic::Dc).then_some((
                     inst.mnemonic,
                     inst.operands,
                     inst.size_bytes,
-                    inst.cpu_required,
+                    inst.cpus,
                 ))
-            };
-            let Some(newest) = on(CpuVariant::M68020) else {
-                continue;
-            };
-            let first = CPUS
-                .into_iter()
-                .find(|&cpu| on(cpu).as_ref() == Some(&newest));
-            assert_eq!(first, Some(newest.3), "${op:04X} ${ext:04X}: {newest:?}");
+            });
+            for inst in decoded.iter().flatten() {
+                for (cpu, other) in CpuVariant::ALL.into_iter().zip(&decoded) {
+                    // The 68000 and 68010 ignore the scale of an index, so
+                    // the operands can differ on a CPU in the set
+                    let agree = if inst.3.contains(cpu) {
+                        other.is_some()
+                    } else {
+                        other.as_ref() != Some(inst)
+                    };
+                    assert!(agree, "${op:04X} ${ext:04X} on {cpu}: {inst:?}, {other:?}");
+                }
+            }
         }
     }
 }

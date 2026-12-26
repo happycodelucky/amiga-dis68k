@@ -3,18 +3,20 @@ use std::io::Write as _;
 use std::process;
 
 use clap::Parser;
-use dis68k::{escape_controls, Disassembly, HunkAddress, HunkFile, HunkRange, RowKind, Symbol};
+use dis68k::{
+    escape_controls, Disassembly, FileKind, HunkAddress, HunkFile, HunkRange, RowKind, Symbol,
+};
 
 mod json;
 
 /// How many unnamed calls `--verbose` lists.
 const UNNAMED_CALLS_SHOWN: usize = 20;
 
-/// Amiga 68k hunk executable disassembler
+/// Disassembler for Amiga 68k executables, object files and link libraries
 #[derive(Parser)]
 #[command(name = "dis68k", version, about)]
 struct Cli {
-    /// Input Amiga hunk executable file
+    /// Input Amiga executable, object file or link library
     input: String,
 
     /// Write output to file instead of stdout
@@ -28,6 +30,12 @@ struct Cli {
     /// Show hunk structure info only (no disassembly)
     #[arg(long)]
     hunk_info: bool,
+
+    /// Use only this unit of an object file or link library
+    ///
+    /// NAME can also be the unit's number. --hunk-info lists both.
+    #[arg(short, long, value_name = "NAME")]
+    unit: Option<String>,
 
     /// Also look for code at this address. Can be repeated
     ///
@@ -108,31 +116,117 @@ fn fail(message: &str) -> ! {
 /// Produce everything that goes to stdout or the output file.
 fn run(cli: &Cli) -> Result<String, String> {
     let data = std::fs::read(&cli.input).map_err(|e| format!("reading '{}': {e}", cli.input))?;
-    let mut file =
-        dis68k::parse_hunk_file(&data).map_err(|e| format!("parsing '{}': {e}", cli.input))?;
-    for warning in &file.warnings {
-        eprintln!("Warning: {warning}");
-    }
-
-    if cli.hunk_info {
-        return Ok(match cli.json {
-            true => json::structure(&file),
-            false => hunk_info(&file, cli),
-        });
-    }
-
     let cpu = dis68k::CpuVariant::from_name(&cli.cpu).ok_or_else(|| {
         format!(
             "unknown CPU variant '{}'. Use: 68000, 68010, 68020, 68030, 68040, 68060",
             cli.cpu
         )
     })?;
+
+    let units = match FileKind::of(&data) {
+        Some(FileKind::Object | FileKind::LinkLibrary) => dis68k::parse_object_file(&data),
+        _ => dis68k::parse_hunk_file(&data).map(|file| vec![file]),
+    };
+    let units = units.map_err(|e| format!("parsing '{}': {e}", cli.input))?;
+    // Units keep their numbers when only one is selected
+    let mut units: Vec<_> = units.into_iter().enumerate().collect();
+    let is_executable = units.iter().any(|(_, file)| file.unit.is_none());
+    if let Some(wanted) = &cli.unit {
+        if is_executable {
+            return Err("--unit is for object files and link libraries".to_string());
+        }
+        let selected = find_unit(&units, wanted)?;
+        units = vec![units.swap_remove(selected)];
+    }
+    let needs_one = [
+        ("--entry", !cli.entry.is_empty()),
+        ("--range", !cli.range.is_empty()),
+        ("--symbols", cli.symbols.is_some()),
+    ];
+    if let (true, Some((option, _))) = (units.len() != 1, needs_one.iter().find(|(_, set)| *set)) {
+        return Err(format!(
+            "{option} needs --unit, because this file has {} units",
+            units.len()
+        ));
+    }
+
+    let mut parts = Vec::new();
+    for (number, file) in &mut units {
+        // Say which unit messages are about if there can be several
+        let context = match &file.unit {
+            Some(name) => format!("unit {number} ({}): ", escape_controls(name)),
+            None => String::new(),
+        };
+        for warning in &file.warnings {
+            eprintln!("Warning: {context}{warning}");
+        }
+        parts.push(match (cli.hunk_info, cli.json) {
+            (true, true) => json::structure(file),
+            (true, false) => hunk_info(file, *number, cli),
+            (false, _) => disassemble(file, cpu, &context, cli)?,
+        });
+    }
+    Ok(match (cli.json, is_executable) {
+        (true, true) => parts.concat() + "\n",
+        (true, false) => json::units(parts) + "\n",
+        (false, true) => parts.concat(),
+        (false, false) if cli.hunk_info => {
+            let kind = match FileKind::of(&data) {
+                Some(FileKind::LinkLibrary) => "Link Library",
+                _ => "Object File",
+            };
+            format!(
+                "Amiga {kind}: {}\nUnits: {}\n\n{}",
+                cli.input,
+                units.len(),
+                parts.concat()
+            )
+        }
+        (false, false) => parts.join("\n"),
+    })
+}
+
+/// The position of the unit with a name or number.
+fn find_unit(units: &[(usize, HunkFile)], wanted: &str) -> Result<usize, String> {
+    let named: Vec<usize> = units
+        .iter()
+        .filter(|(_, file)| file.unit.as_deref() == Some(wanted))
+        .map(|(number, _)| *number)
+        .collect();
+    match named[..] {
+        [number] => Ok(number),
+        [] => {
+            let number = wanted.parse().ok().filter(|&number| number < units.len());
+            number.ok_or_else(|| {
+                format!(
+                    "there is no unit '{wanted}'. This file has {}, and --hunk-info lists them",
+                    units.len()
+                )
+            })
+        }
+        _ => {
+            let numbers: Vec<_> = named.iter().map(usize::to_string).collect();
+            Err(format!(
+                "several units are named '{wanted}'. Use one of these numbers: {}",
+                numbers.join(", ")
+            ))
+        }
+    }
+}
+
+/// Disassemble a program or a unit. `context` begins every message.
+fn disassemble(
+    file: &mut HunkFile,
+    cpu: dis68k::CpuVariant,
+    context: &str,
+    cli: &Cli,
+) -> Result<String, String> {
     for &entry in &cli.entry {
-        check_location(&file, entry)?;
+        check_location(file, entry)?;
     }
     for range in &cli.range {
         check_location(
-            &file,
+            file,
             HunkAddress {
                 hunk: range.hunk,
                 offset: range.start,
@@ -140,7 +234,7 @@ fn run(cli: &Cli) -> Result<String, String> {
         )?;
     }
     if let Some(path) = &cli.symbols {
-        add_symbols(&mut file, path)?;
+        add_symbols(file, path)?;
     }
 
     let options = dis68k::ListingOptions {
@@ -153,18 +247,20 @@ fn run(cli: &Cli) -> Result<String, String> {
         entries: cli.entry.clone(),
         ranges: cli.range.clone(),
     };
-    let disassembly = dis68k::disassemble(&file, &options, Some(&dis68k::LvoResolver));
+    let disassembly = dis68k::disassemble(file, &options, Some(&dis68k::LvoResolver));
     for entry in &disassembly.failed_entries {
         eprintln!("Warning: no instruction starts at {}", show(*entry));
     }
     if cli.verbose {
-        eprint!("{}", summary(&disassembly, &options));
+        for line in summary(&disassembly, &options).lines() {
+            eprintln!("{context}{line}");
+        }
     }
 
     if cli.json {
-        return Ok(json::disassembly(&file, &disassembly));
+        return Ok(json::disassembly(file, &disassembly));
     }
-    let lines = disassembly.lines(&file, &options);
+    let lines = disassembly.lines(file, &options);
     Ok(lines.iter().map(|l| format!("{}\n", l.text)).collect())
 }
 
@@ -205,6 +301,7 @@ fn add_symbols(file: &mut HunkFile, path: &str) -> Result<(), String> {
             added[position].push(Symbol {
                 name: symbol.name,
                 value: symbol.address.offset,
+                exported: false,
             });
         }
     }
@@ -297,16 +394,20 @@ fn print_to_stdout(text: &str) {
 }
 
 /// Describe the hunk structure of a file.
-fn hunk_info(hunk_file: &HunkFile, cli: &Cli) -> String {
+fn hunk_info(hunk_file: &HunkFile, number: usize, cli: &Cli) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "Amiga Hunk Executable: {}", cli.input);
-    let _ = writeln!(
-        out,
-        "Hunks: {} (first: {}, last: {})",
-        hunk_file.hunks.len(),
-        hunk_file.first_hunk,
-        hunk_file.last_hunk
-    );
+    let count = hunk_file.hunks.len();
+    if let Some(name) = &hunk_file.unit {
+        let name = escape_controls(name);
+        let _ = writeln!(out, "Unit {number}: \"{name}\", hunks: {count}");
+    } else {
+        let _ = writeln!(out, "Amiga Hunk Executable: {}", cli.input);
+        let _ = writeln!(
+            out,
+            "Hunks: {count} (first: {}, last: {})",
+            hunk_file.first_hunk, hunk_file.last_hunk
+        );
+    }
     out.push('\n');
 
     for hunk in &hunk_file.hunks {
@@ -344,7 +445,32 @@ fn hunk_info(hunk_file: &HunkFile, cli: &Cli) -> String {
             if cli.verbose {
                 for sym in &hunk.symbols {
                     let name = escape_controls(&sym.name);
-                    let _ = writeln!(out, "             0x{:08X}  {name}", sym.value);
+                    let exported = if sym.exported { "  (exported)" } else { "" };
+                    let _ = writeln!(out, "             0x{:08X}  {name}{exported}", sym.value);
+                }
+            }
+        }
+
+        if !hunk.absolute_symbols.is_empty() {
+            let count = hunk.absolute_symbols.len();
+            let _ = writeln!(out, "           absolute symbols: {count}");
+            if cli.verbose {
+                for symbol in &hunk.absolute_symbols {
+                    let name = escape_controls(&symbol.name);
+                    let _ = writeln!(out, "             {name} = {}", symbol.value);
+                }
+            }
+        }
+
+        if !hunk.external_references.is_empty() {
+            let mut names: Vec<_> = hunk.external_references.iter().map(|r| &r.name).collect();
+            names.sort();
+            names.dedup();
+            let count = names.len();
+            let _ = writeln!(out, "           external symbols: {count}");
+            if cli.verbose {
+                for name in names {
+                    let _ = writeln!(out, "             {}", escape_controls(name));
                 }
             }
         }
@@ -352,6 +478,9 @@ fn hunk_info(hunk_file: &HunkFile, cli: &Cli) -> String {
         if hunk.debug_data.is_some() {
             let _ = writeln!(out, "           debug data: present");
         }
+    }
+    if hunk_file.unit.is_some() {
+        out.push('\n');
     }
 
     out
