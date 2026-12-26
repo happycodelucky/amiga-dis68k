@@ -1,10 +1,76 @@
-# dis68k
+# Amiga tools
 
-A disassembler for Commodore Amiga executables, object files and link libraries, written in Rust. It reads the Amiga hunk format and prints Motorola 68000 assembly, with labels, the names of the OS functions they call, and data kept apart from code.
+Command-line tools and Rust libraries for working with Commodore Amiga software:
+
+| Tool | Job |
+|------|-----|
+| [`amiga-extract`](#amiga-extract) | Copies the files out of ADF and IPF disk images, and converts pictures to PNG and sounds to WAV |
+| [`dis68k`](#dis68k) | Disassembles programs |
+
+## Building
+
+```sh
+cargo build --release
+```
+
+This puts the programs in `target/release`.
+
+## amiga-extract
+
+```text
+amiga-extract [OPTIONS] <IMAGE>...
+
+Arguments:
+  <IMAGE>...          Disk images to read, in ADF, extended ADF or IPF format
+
+Options:
+  -o, --output <DIR>  Where to put the files. Each image gets a directory of its
+                      own there (default: extracted)
+  -c, --convert       Also convert pictures to PNG and sounds to WAV
+  -l, --list          List the files on each disk, and write nothing
+  -f, --force         Write into directories that already have files in them
+  -h, --help          Print help
+  -V, --version       Print version
+```
+
+For example, this reads all the disks of a game:
+
+```sh
+amiga-extract --convert -o game Disk1.ipf Disk2.ipf Disk3.ipf
+```
+
+`game/Disk1/files` then has the files as they are on the first disk, and `game/Disk1/converted` has the results of `--convert`. If two names differ only in case, the second gets `~2`, because macOS and Windows would treat them as one file.
+
+### Disks
+
+| Format | Notes |
+|--------|-------|
+| AmigaDOS | OFS and FFS, on double and high density disks. Not `DOS\6` and `DOS\7`, which have long filenames |
+| Sensible Software | The format of Cannon Fodder's disks, [described here](docs/research/sensible-disk-format.md) |
+
+Many games do not have a filesystem, or have one of their own. The tool says so when it does not know the format of a disk.
+
+### Conversions
+
+| From | To |
+|------|----|
+| IFF `ILBM` and `PBM` pictures | PNG. The palette and pixel values are kept, except for HAM and 24-bit pictures, which become RGB. Masks and transparent colours are ignored |
+| Sensible Software `.RAW` screens | PNG |
+| IFF `8SVX` sounds | WAV. If there are several octaves, one file for each |
+| The instruments of Richard Joseph's music player (`.INS` with `.SNG`) | A WAV file for each sample, at 8287 Hz, which is the note C-2. The music itself is not converted |
+| Files compressed with RNC ProPack method 1 | Decompressed, and then converted if they are one of the above |
+
+### Library
+
+The `amiga-extract` crate does the same for the contents of an image as `&[u8]`. Like `dis68k`, it has no dependencies, does no file access and builds for WebAssembly. Start with `read_disk` and `convert_files`.
+
+## dis68k
+
+A disassembler for Amiga executables, object files and link libraries. It reads the Amiga hunk format and prints Motorola 68000 assembly, with labels, the names of the OS functions they call, and data kept apart from code.
 
 It handles every CPU from the 68000 to the 68060, with the FPU and MMU. You can use it from the command line or as a Rust library.
 
-## What it does
+### What it does
 
 - Follows the program from its first instruction, through branches, calls and jump tables, to tell code from data.
 - Names library calls (`_LVOOpenLibrary` and so on) by working out which library base is in A6. It also names hardware registers.
@@ -14,15 +80,7 @@ It handles every CPU from the 68000 to the 68060, with the FPU and MMU. You can 
 - Reads object files and link libraries, and shows the symbols that each unit defines and needs.
 - Lists the hunks of a file, with their memory types, relocations and symbols.
 
-## Building
-
-```sh
-cargo build --release
-```
-
-This puts the program at `target/release/dis68k`.
-
-## Usage
+### Usage
 
 ```text
 dis68k [OPTIONS] <input-file>
@@ -50,7 +108,7 @@ Options:
   -V, --version             Print version
 ```
 
-### Examples
+#### Examples
 
 To disassemble a program:
 
@@ -124,7 +182,7 @@ dis68k --symbols names.txt program.exe
 1:0040 screen_buffer   # in hunk 1
 ```
 
-### Object files and link libraries
+#### Object files and link libraries
 
 These hold one or more units, one for each source file. A listing has all of them, one after the other. `--unit` picks one by name, or by its number in `--hunk-info`:
 
@@ -135,11 +193,11 @@ dis68k --unit printf.o amiga.lib
 
 `xdef` and `xref` lines show what a unit defines for others and needs from them. Operands use the names of external symbols, as in `jsr _printf`. `--entry`, `--range` and `--symbols` work on one unit, so they need `--unit` if the file has several.
 
-### CPUs
+#### CPUs
 
 Choose the CPU with `--cpu`. The same word can be a different instruction on another CPU, or none. FPU instructions decode from the 68020 on.
 
-### JSON
+#### JSON
 
 `--json` writes the same information for other programs to read. For example, this lists every named library call:
 
@@ -159,7 +217,7 @@ All offsets and sizes are decimal numbers of bytes. With `--hunk-info`, the hunk
 
 Hunks in a unit differ a little. Each of the `symbols` also has `exported`. The `relocations` have a `kind` (`absolute`, `pc_relative` or `data_relative`) and a `width` in bytes instead of `pc_relative`. There are two more fields: `absolute_symbols` (each a `name` and a `value`) and `external_references` (each a `name`, `kind`, `width`, `common_size` and `offsets`).
 
-## Using the library
+### Using the library
 
 The `dis68k` crate takes the contents of a file as `&[u8]` and has no dependencies. It does no file or network access, so it also builds for WebAssembly.
 
@@ -194,7 +252,7 @@ for row in &result.hunks[0].rows {
 }
 ```
 
-## Limitations
+### Limitations
 
 - Overlay programs are not supported.
 - Object files and link libraries have only been tested with files built by hand, not with the output of an Amiga compiler.
@@ -204,7 +262,11 @@ for row in &result.hunks[0].rows {
 
 ## How the code is organised
 
-The library is in `crates/dis68k` and the command-line program in `crates/dis68k-cli`. The library has five modules:
+Each tool is a library in `crates` and a command-line program in a crate that ends in `-cli`.
+
+`amiga-extract` has two main modules. `disk` turns an image into files, and `media` converts them.
+
+`dis68k` has five:
 
 | Module | Job |
 |--------|-----|
@@ -222,7 +284,7 @@ The library is in `crates/dis68k` and the command-line program in `crates/dis68k
 cargo test
 ```
 
-The tests check every possible opcode word against a separate table of legal instructions, and compare full listings with the files in `tests/snapshots/`. If you change the output on purpose, run `UPDATE_SNAPSHOTS=1 cargo test` and review the diff.
+The tests of `amiga-extract` make their own disk images. Those of `dis68k` check every possible opcode word against a separate table of legal instructions, and compare full listings with the files in `tests/snapshots/`. If you change the output on purpose, run `UPDATE_SNAPSHOTS=1 cargo test` and review the diff.
 
 ## References
 
@@ -231,6 +293,7 @@ Notes in this repository:
 - [Amiga hunk format](docs/research/amiga-hunk-format.md)
 - [68k instruction set](docs/research/m68k-instruction-set.md)
 - [Amiga library offsets](docs/research/amiga-system-symbols.md) for exec, dos, intuition and graphics
+- [Sensible Software disk format](docs/research/sensible-disk-format.md)
 
 Elsewhere:
 
