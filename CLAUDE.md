@@ -86,4 +86,5 @@ cargo run -p dis68k-cli -- --hunk-info <file>  # inspect hunk structure
 - `test_startup.exe` and `test_sample.exe` are assembled by hand in `crates/dis68k/tests/snapshots.rs`, which also checks their listings against `tests/snapshots/`. `crates/dis68k-cli/tests/cli.rs` does the same for JSON. After an intended output change run `UPDATE_SNAPSHOTS=1 cargo test` and review the diff
 - `test_multi_hunk.exe` is DMS, a third-party program. No test uses it; its redistribution rights are unconfirmed
 - `crates/dis68k/tests/opcode_sweep.rs` holds an independent table of legal opcodes. Update it from the Programmer's Reference Manual, not from the decoder
+- `crates/dis68k/tests/objdump.rs` compares the decoder with GNU `objdump`. It is ignored by default. Run it with `-- --ignored` after changing the decoder or the formatter
 - For real Amiga binaries, place them in `tests/fixtures/` and reference via `include_bytes!`

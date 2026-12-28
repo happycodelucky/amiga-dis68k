@@ -17,7 +17,6 @@ Sizes: S is under about 50 lines, M is one module and L spans several.
 
 ## Left to do for 1.0
 
-- [ ] T0.3 Cross-check against another disassembler in CI (M). Compare text and length with GNU `objdump` for each CPU (Ubuntu package `binutils-m68k-linux-gnu`, Homebrew `m68k-elf-binutils`). Keep it optional locally. A one-off run with version 2.47 covered every opcode on all six CPUs and every position in the code of `test_multi_hunk.exe`. Wherever both decode an instruction they agree on mnemonic, operands and length.
 - [ ] T0.4 Decide what to do with `test_multi_hunk.exe` (S). It is DMS, a third-party program from 1989-93. Confirm that it may be redistributed, or replace it with a program built from our own source. No test uses it.
 
 ## After 1.0
@@ -38,6 +37,7 @@ Sizes: S is under about 50 lines, M is one module and L spans several.
 
 - [x] T0.1 Check all 65,536 first words against an independent table of legal opcodes.
 - [x] T0.2 Compare full listings of the fixtures with snapshots.
+- [x] T0.3 Compare text and length with GNU `objdump` in CI, for all six CPUs (`tests/objdump.rs`).
 - [x] T0.5 Run clippy, `cargo fmt` and a WebAssembly build in CI.
 - [x] T0.6 Correct the docs.
 

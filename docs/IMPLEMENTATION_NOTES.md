@@ -212,7 +212,19 @@ Most decoder tests give an instruction as raw words and check the result. The en
 
 `tests/opcode_sweep.rs` decodes all 65,536 first words for all six CPUs, and compares legality, mnemonic and length with a table written separately from the decoder. Keep the two independent. Correct the table from the manual, never from the decoder's output.
 
-`tests/coprocessors.rs` checks the text of FPU, MMU and cache instructions. Their second word has too many values for the sweep. They were compared with GNU `objdump` once. See the [instruction set notes](research/m68k-instruction-set.md#checking-against-objdump).
+`tests/coprocessors.rs` checks the text of FPU, MMU and cache instructions. Their second word has too many values for the sweep.
+
+### Comparison with objdump
+
+`tests/objdump.rs` compares the text and length of instructions with GNU `objdump`, for all six CPUs. It covers every opcode with random extension words, and the second words of FPU, MMU, `movec`, bit field and similar instructions. It is ignored by default, because it needs `objdump` and takes about 20 seconds. CI runs it in a job of its own.
+
+```sh
+cargo test -p dis68k --test objdump -- --ignored
+```
+
+- Only instructions that both decode are compared. `objdump` accepts many reserved encodings, so it cannot say what is legal. That is what the opcode sweep is for.
+- The syntax differs, so both sides are rewritten into one form first. If a change to the formatter fails here, check that rewriting before the decoder.
+- `objdump` gets some lengths wrong. `has_wrong_length_in_objdump()` lists those instructions. See the [instruction set notes](research/m68k-instruction-set.md#checking-against-objdump).
 
 ### Object files
 
