@@ -224,6 +224,12 @@ cargo test
 
 The tests check every possible opcode word against a separate table of legal instructions, and compare full listings with the files in `tests/snapshots/`. If you change the output on purpose, run `UPDATE_SNAPSHOTS=1 cargo test` and review the diff.
 
+CI also compares the decoder with GNU `objdump`. To do that yourself, install `binutils-m68k-linux-gnu` (Ubuntu) or `m68k-elf-binutils` (Homebrew) and run:
+
+```sh
+cargo test -p dis68k --test objdump -- --ignored
+```
+
 ## References
 
 Notes in this repository:

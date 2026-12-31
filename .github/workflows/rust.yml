@@ -29,3 +29,17 @@ jobs:
       run: cargo test --verbose
     - name: Build library for WASM
       run: cargo build -p dis68k --target wasm32-unknown-unknown
+
+  objdump:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install objdump for m68k
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends binutils-m68k-linux-gnu
+        m68k-linux-gnu-objdump --version | head -n 1
+    - name: Compare the decoder with objdump
+      run: cargo test --release -p dis68k --test objdump -- --ignored --nocapture

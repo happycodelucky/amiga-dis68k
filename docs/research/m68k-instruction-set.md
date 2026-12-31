@@ -554,7 +554,7 @@ The 68851 also has PBcc, PDBcc, PScc, PTRAPcc, PSAVE and PRESTORE, encoded as de
 
 ### Checking against objdump
 
-dis68k and GNU `objdump` 2.47 were compared on 1,667,136 line-F encodings, for the 68020, 68030, 68040 and 68060. Wherever both decode an instruction from a valid encoding, they agree on it, apart from the last point below. The differences are:
+`tests/objdump.rs` compares dis68k with GNU `objdump`. Before that test existed, version 2.47 was compared once on 1,667,136 line-F encodings, for the 68020, 68030, 68040 and 68060. Wherever both decode an instruction from a valid encoding, they agree on it, apart from the last point below. The differences are:
 
 - `objdump` accepts some patterns with reserved bits set. dis68k prints these as data.
 - `objdump` does not know some valid forms: PFLUSHS with an address, FMOVEM from a PC-relative address, and PFLUSHR with -(An), (An)+ or an immediate.
