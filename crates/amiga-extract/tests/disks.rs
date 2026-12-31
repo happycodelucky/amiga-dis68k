@@ -161,7 +161,7 @@ fn converts_a_picture() {
         path: "art/Dot.iff",
         data: &picture,
     };
-    let conversion = convert_files(&[source]);
+    let conversion = convert_files(&[source], &[]);
     assert_eq!(conversion.warnings, [""; 0]);
     let [output] = &conversion.outputs[..] else {
         panic!("{} outputs", conversion.outputs.len());
@@ -171,20 +171,49 @@ fn converts_a_picture() {
     assert!(output.data.starts_with(b"\x89PNG"));
 }
 
+/// The same picture, with two colours that change places 30 times in a second.
+fn cycling_picture() -> Vec<u8> {
+    let mut picture = picture();
+    let body = picture.len() - 10;
+    picture.splice(body..body, *b"CRNG\0\0\0\x08\0\0\x20\0\0\x01\x00\x01");
+    picture
+}
+
+#[test]
+fn animates_a_picture_that_cycles_colours() {
+    let source = Source {
+        path: "art/Dot.iff",
+        data: &cycling_picture(),
+    };
+    let conversion = convert_files(&[source], &[]);
+    assert_eq!(conversion.warnings, [""; 0]);
+    let [still, animation] = &conversion.outputs[..] else {
+        panic!("{} outputs", conversion.outputs.len());
+    };
+    assert_eq!(still.path, "art/Dot.png");
+    assert_eq!(still.kind, ConversionKind::Picture);
+    assert_eq!(animation.path, "art/Dot-cycle.png");
+    assert_eq!(animation.kind, ConversionKind::Animation);
+    let frames = animation.data.windows(4).filter(|name| name == b"fcTL");
+    assert_eq!(frames.count(), 2);
+}
+
 #[test]
 fn damaged_pictures_do_not_panic() {
-    let picture = picture();
+    let pictures = [picture(), cycling_picture()];
     let mut next = numbers();
-    for _ in 0..2000 {
+    for index in 0..4000 {
+        let picture = &pictures[index % 2];
         let mut damaged = picture.clone();
         // Not the size, which would only make this slow.
         for _ in 0..3 {
             damaged[24 + next() % (picture.len() - 24)] = next() as u8;
         }
         damaged.truncate(24 + next() % (picture.len() - 23));
-        let _ = convert_files(&[Source {
+        let source = Source {
             path: "x",
             data: &damaged,
-        }]);
+        };
+        let _ = convert_files(&[source], &[]);
     }
 }

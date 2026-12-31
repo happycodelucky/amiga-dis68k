@@ -9,9 +9,12 @@ mod convert;
 mod crc;
 mod disk;
 mod error;
+mod guess;
 mod media;
 
 pub use convert::{convert_files, Conversion, ConversionKind, Output, Source};
 pub use disk::{read_disk, Disk, DiskFormat, Entry, EntryKind};
 pub use error::{DiskError, MediaError};
+pub use guess::{guess_pictures, Guess};
+pub use media::powerpacker::unpack as unpack_powerpacker;
 pub use media::rnc::unpack as unpack_rnc;

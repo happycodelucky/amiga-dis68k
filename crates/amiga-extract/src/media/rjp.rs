@@ -1,12 +1,13 @@
 //! Music by Richard Joseph's player, which keeps a song and its instruments
 //! in separate files.
 //!
-//! The song has a table that says where each instrument's samples are. Only
-//! the samples are read here, not the notes.
+//! `docs/research/richard-joseph-music.md` describes the format.
+
+mod player;
 
 use std::collections::BTreeSet;
 
-use super::wav::Sound;
+use super::wav::{Recording, Sound};
 use crate::bytes::{slice, u16_at, u32_at};
 
 const SONG_MAGIC: &[u8] = b"RJP1SMOD";
@@ -17,6 +18,52 @@ const INSTRUMENT: usize = 32;
 /// This is the usual choice, note C-2 on a PAL Amiga.
 const RATE: u32 = 8287;
 
+/// A song file.
+pub struct Song<'a> {
+    /// 32 bytes for each instrument.
+    instruments: &'a [u8],
+    /// 6 bytes for each way that a volume can change during a note.
+    envelopes: &'a [u8],
+    /// The sequences of the four voices, for each song.
+    songs: &'a [u8],
+    /// Where each sequence and pattern starts.
+    sequence_offsets: &'a [u8],
+    pattern_offsets: &'a [u8],
+    /// Lists of patterns.
+    sequences: &'a [u8],
+    /// Notes and commands.
+    patterns: &'a [u8],
+}
+
+impl<'a> Song<'a> {
+    fn new(data: &'a [u8]) -> Option<Self> {
+        let mut offset = SONG_MAGIC.len();
+        let mut part = || {
+            let size = u32_at(data, offset)? as usize;
+            let part = slice(data, offset + 4, size)?;
+            offset += 4 + size;
+            Some(part)
+        };
+        Some(Song {
+            instruments: part()?,
+            envelopes: part()?,
+            songs: part()?,
+            sequence_offsets: part()?,
+            pattern_offsets: part()?,
+            sequences: part()?,
+            patterns: part()?,
+        })
+    }
+}
+
+/// What a song and its instruments contain.
+pub struct Music {
+    /// The number of each song, and what it sounds like.
+    pub songs: Vec<(usize, Recording)>,
+    /// The different sounds that they use, in the order of the samples.
+    pub samples: Vec<Sound>,
+}
+
 pub fn is_song(data: &[u8]) -> bool {
     data.starts_with(SONG_MAGIC)
 }
@@ -25,18 +72,23 @@ pub fn is_instruments(data: &[u8]) -> bool {
     data.starts_with(INSTRUMENTS_MAGIC) && !is_song(data)
 }
 
-/// The different sounds that a song uses, in the order of the samples.
+/// Read a song file and its instruments.
 ///
-/// Returns `None` if any of them is outside the file, which means that these
+/// Returns `None` if a sound is outside the file, which means that these
 /// instruments belong to another song.
-pub fn read(song: &[u8], instruments: &[u8]) -> Option<Vec<Sound>> {
-    let table_size = u32_at(song, SONG_MAGIC.len())? as usize;
-    let table = slice(song, SONG_MAGIC.len() + 4, table_size)?;
-    let samples = instruments.get(INSTRUMENTS_MAGIC.len()..)?;
+pub fn read(song: &[u8], instruments: &[u8]) -> Option<Music> {
+    let song = Song::new(song)?;
+    let memory = instruments.get(INSTRUMENTS_MAGIC.len()..)?;
+    Some(Music {
+        samples: read_samples(&song, memory)?,
+        songs: player::render_all(&song, memory),
+    })
+}
 
+fn read_samples(song: &Song, samples: &[u8]) -> Option<Vec<Sound>> {
     // Several instruments can share samples, at different volumes.
     let mut parts = BTreeSet::new();
-    for instrument in table.as_chunks::<INSTRUMENT>().0 {
+    for instrument in song.instruments.as_chunks::<INSTRUMENT>().0 {
         let base = u32_at(instrument, 0)? as usize;
         // The player counts in words.
         let bytes = |offset| u16_at(instrument, offset).map_or(0, |words| usize::from(words) * 2);
@@ -48,7 +100,7 @@ pub fn read(song: &[u8], instruments: &[u8]) -> Option<Vec<Sound>> {
             parts.insert((base + start, length, repeat));
         }
     }
-    let sounds: Vec<Sound> = parts
+    parts
         .into_iter()
         .map(|(start, length, repeat)| {
             Some(Sound {
@@ -57,8 +109,7 @@ pub fn read(song: &[u8], instruments: &[u8]) -> Option<Vec<Sound>> {
                 repeat,
             })
         })
-        .collect::<Option<_>>()?;
-    (!sounds.is_empty()).then_some(sounds)
+        .collect()
 }
 
 #[cfg(test)]
@@ -87,9 +138,12 @@ mod tests {
         let mut song = SONG_MAGIC.to_vec();
         song.extend((table.len() as u32).to_be_bytes());
         song.extend(table);
+        song.extend([0; 6 * 4]);
         assert!(read(&song, b"RJP1\0\0abcde").is_none());
-        let sounds = read(&song, b"RJP1\0\0abcdef").unwrap();
-        let found: Vec<_> = sounds
+        let music = read(&song, b"RJP1\0\0abcdef").unwrap();
+        assert!(music.songs.is_empty());
+        let found: Vec<_> = music
+            .samples
             .iter()
             .map(|sound| (sound.channels[0].as_slice(), sound.repeat))
             .collect();

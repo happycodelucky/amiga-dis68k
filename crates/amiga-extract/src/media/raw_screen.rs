@@ -4,6 +4,7 @@
 //! in turn. The size shows how many planes there are.
 
 use super::picture::{Picture, Pixels};
+use super::tiles::hardware_colour;
 use crate::bytes::u16_at;
 
 const WIDTH: usize = 320;
@@ -21,12 +22,11 @@ pub fn read(data: &[u8]) -> Option<Picture> {
     let colours = 1usize << planes;
     let mut palette = Vec::with_capacity(colours);
     for index in 0..colours {
-        let [high, low] = u16_at(data, index * 2)?.to_be_bytes();
-        if high > 0x0F {
+        let value = u16_at(data, index * 2)?;
+        if value > 0x0FFF {
             return None;
         }
-        // Repeat each digit, so that the brightest is 255.
-        palette.push([high, low >> 4, low & 0x0F].map(|level| level * 0x11));
+        palette.push(hardware_colour(value));
     }
     let bitmap = &data[colours * 2..];
     let pixels = (0..height * WIDTH)

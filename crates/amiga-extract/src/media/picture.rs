@@ -5,9 +5,9 @@ use crate::bytes::{u16_at, u32_at};
 use crate::error::MediaError;
 
 /// Room for any real picture, but not for one with a damaged size.
-const MAX_PIXELS: usize = 1 << 25;
+pub(super) const MAX_PIXELS: usize = 1 << 25;
 
-const HOLD_AND_MODIFY: u32 = 0x800;
+pub(super) const HOLD_AND_MODIFY: u32 = 0x800;
 const EXTRA_HALF_BRITE: u32 = 0x80;
 
 const MASK_PLANE: u8 = 1;
@@ -87,7 +87,24 @@ pub fn read(file: &[u8]) -> Result<Picture, MediaError> {
         })
         .collect();
 
-    let pixels = if header.planes == 24 {
+    Ok(from_values(
+        &values,
+        (width, height),
+        header.planes,
+        mode,
+        colours,
+    ))
+}
+
+/// Make a picture from the number that the planes give for each pixel.
+pub(super) fn from_values(
+    values: &[u32],
+    (width, height): (usize, usize),
+    planes: usize,
+    mode: u32,
+    colours: Vec<Colour>,
+) -> Picture {
+    let pixels = if planes == 24 {
         // The first eight planes are red.
         Pixels::True(
             values
@@ -98,13 +115,13 @@ pub fn read(file: &[u8]) -> Result<Picture, MediaError> {
                 })
                 .collect(),
         )
-    } else if mode & HOLD_AND_MODIFY != 0 && matches!(header.planes, 5..=8) {
-        Pixels::True(hold_and_modify(&values, width, header.planes, &colours))
+    } else if mode & HOLD_AND_MODIFY != 0 && matches!(planes, 5..=8) {
+        Pixels::True(hold_and_modify(values, width, planes, &colours))
     } else {
         let mut palette = colours;
         // Old files with six planes and 32 colours do not always say that
         // they use this mode.
-        if header.planes == 6 && (mode & EXTRA_HALF_BRITE != 0 || palette.len() == 32) {
+        if planes == 6 && (mode & EXTRA_HALF_BRITE != 0 || palette.len() == 32) {
             palette.resize(32, [0; 3]);
             palette.extend_from_within(..);
             for colour in &mut palette[32..] {
@@ -112,15 +129,15 @@ pub fn read(file: &[u8]) -> Result<Picture, MediaError> {
             }
         }
         Pixels::Indexed {
-            palette: fill_palette(palette, header.planes),
+            palette: fill_palette(palette, planes),
             data: values.iter().map(|&value| value as u8).collect(),
         }
     };
-    Ok(Picture {
+    Picture {
         width,
         height,
         pixels,
-    })
+    }
 }
 
 fn read_header(file: &[u8]) -> Result<Header, MediaError> {
