@@ -1,3 +1,8 @@
 [workspace]
-members = ["crates/dis68k", "crates/dis68k-cli"]
+members = [
+    "crates/amiga-extract",
+    "crates/amiga-extract-cli",
+    "crates/dis68k",
+    "crates/dis68k-cli",
+]
 resolver = "2"

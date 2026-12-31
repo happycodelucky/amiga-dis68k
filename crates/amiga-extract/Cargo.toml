@@ -1,0 +1,7 @@
+[package]
+name = "amiga-extract"
+version = "0.1.0"
+edition = "2021"
+description = "Reads files from Amiga disk images and converts them to modern formats"
+
+[dependencies]
